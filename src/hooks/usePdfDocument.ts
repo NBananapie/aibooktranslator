@@ -233,8 +233,8 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     if (!targetEl) return;
 
     const updateWidth = () => {
-      const isMobile = window.innerWidth <= 768;
-      const horizontalPadding = isMobile ? 16 : 48;
+      const isCompact = window.innerWidth <= 768 || window.innerHeight <= 560;
+      const horizontalPadding = isCompact ? 16 : 48;
       const maxComfort = layoutMode === 'source' ? 960 : 2000;
       const calculatedWidth = Math.min(
         maxComfort,

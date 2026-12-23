@@ -1296,10 +1296,16 @@
   transform: translateX(15px);
 }
 
+.popoverActionStack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .preloadGrid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
 }
 
 .preloadOption {
@@ -5115,5 +5121,351 @@
   .ocrBannerBar {
     flex-wrap: wrap;
     padding: 10px 12px;
+  }
+}
+
+/* ==========================================================================
+   WeRead-style Swipe Feedback Pill, Preload Controls & Landscape Phone Split
+   ========================================================================== */
+
+.headerCenterResponsive {
+  display: flex;
+}
+
+.headerActivityDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: pulseOpacity 1s ease-in-out infinite;
+}
+
+.mobilePreloadSection {
+  padding: 6px 9px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobilePreloadLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.mobilePreloadStatus {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.swipeEdgePill {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 28;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease,
+    border-color 0.14s ease, transform 0.14s ease;
+}
+
+.swipeEdgePillLeft {
+  left: 10px;
+}
+
+.swipeEdgePillRight {
+  right: 10px;
+}
+
+.swipeEdgePillReady {
+  opacity: 1;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FAF9F5;
+  transform: translateY(-50%) scale(1.04);
+}
+
+@media (max-width: 768px) {
+  .headerCenterResponsive {
+    display: none;
+  }
+}
+
+/* 手机横屏专属优化：左右分屏 + 超紧凑 40px 单行顶栏 + 隐藏底栏释放纵向阅读空间 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .readerHeader {
+    min-height: 40px;
+    height: calc(40px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0
+      max(10px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+
+  .headerLeft {
+    gap: 4px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .backShelfLabel {
+    display: none;
+  }
+
+  .backShelfBtn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .headerLeft .headerDivider,
+  .headerRight .headerDivider {
+    display: none;
+  }
+
+  .bookTitleBtn {
+    max-width: 180px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .bookTitleEditIcon {
+    display: none;
+  }
+
+  .headerCenterResponsive {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .pageStepper {
+    height: 28px;
+  }
+
+  .stepperNavBtn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .pageJumpDisplay {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+
+  .segmentedControl {
+    height: 28px;
+    padding: 2px;
+  }
+
+  .segmentedItem {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .desktopOnly {
+    display: none !important;
+  }
+
+  .mobileOnlyBlock {
+    display: block;
+  }
+
+  .headerRight {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  .headerIconBtn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .mobileBottomBar {
+    display: none !important;
+  }
+
+  .immersiveHint {
+    display: none !important;
+  }
+
+  /* 强制左右分屏，充分利用横屏宽度 */
+  .panesSplitArea {
+    flex-direction: row !important;
+  }
+
+  .leftPaneSplit {
+    flex: 0 0 var(--split-left-basis, calc(50% - 2px));
+    width: auto;
+    height: 100%;
+    border-bottom: none;
+    border-right: 1px solid var(--border-strong);
+  }
+
+  .leftPaneFullSource {
+    flex: 1 1 100%;
+    width: 100%;
+    height: 100%;
+  }
+
+  .rightPaneSplit {
+    flex: 1 1 var(--split-right-basis, calc(50% - 2px));
+    width: auto;
+    height: 100%;
+  }
+
+  .rightPaneImmersive {
+    flex: 1 1 100%;
+    width: 100%;
+    height: 100%;
+  }
+
+  .resizer {
+    display: none !important;
+  }
+
+  .pdfWrapper {
+    padding: 8px 8px 48px max(8px, env(safe-area-inset-left));
+  }
+
+  .pdfZoomBar {
+    bottom: 8px;
+    height: 32px;
+    padding: 0 4px;
+    opacity: 0.92;
+  }
+
+  .pdfZoomBtn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .pdfZoomReset {
+    height: 24px;
+    min-width: 46px;
+    font-size: 11px;
+  }
+
+  .markdownScroll {
+    padding: 12px max(16px, env(safe-area-inset-right)) 48px 16px;
+  }
+
+  .markdownArticle {
+    max-width: 48em;
+    line-height: 1.72;
+  }
+
+  .markdownImmersive {
+    max-width: 46em;
+    line-height: 1.76;
+  }
+
+  .markdownArticle p {
+    margin-bottom: 0.85em;
+  }
+
+  /* 横屏下的顶部浮层允许滚动且不遮挡过多视线 */
+  .popoverPanel,
+  .tocPopoverPanel {
+    position: fixed;
+    top: calc(40px + env(safe-area-inset-top) + 4px);
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    width: min(300px, 80vw) !important;
+    max-height: calc(100dvh - 56px);
+    overflow-y: auto;
+    z-index: 90;
+  }
+
+  .tocPopoverPanel {
+    left: max(12px, env(safe-area-inset-left));
+    right: auto;
+  }
+
+  /* 横屏下伴读抽屉改为右侧滑出半屏抽屉，保留左侧看书 */
+  .drawerBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(20, 20, 19, 0.25);
+    z-index: 55;
+  }
+
+  .companionDrawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: min(380px, 52vw);
+    height: 100dvh;
+    border-left: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    z-index: 60;
+  }
+
+  .explainFooter {
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .explainInput {
+    height: 34px;
+    font-size: 16px;
+  }
+
+  .attachVisionBtn,
+  .explainSendBtn {
+    width: 34px;
+    height: 34px;
+  }
+
+  /* Toast 回归右下角（底栏已隐藏） */
+  .toastContainer {
+    left: auto;
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    max-width: 340px;
+  }
+
+  .modalOverlay {
+    padding: 8px;
+    align-items: center;
+  }
+
+  .modalContent {
+    max-height: 94dvh;
+    max-width: 560px;
+    border-radius: 14px;
+  }
+
+  .resumeBanner {
+    min-height: 30px;
+    height: 30px;
+    padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   }
 }

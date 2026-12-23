@@ -142,6 +142,8 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     translationCache,
     translateCurrentPage,
     executeTranslateText,
+    preTranslateBatchNow,
+    cancelPreload,
     persistLocalTranslationCache,
   } = useTranslator({
     file,
@@ -479,6 +481,28 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     showToast('已导出译文 (.md)', 'success');
   };
 
+  const handlePreTranslateBatch = useCallback(
+    (count?: number) => {
+      const targetCount = count && count > 0 ? count : preloadCount > 0 ? preloadCount : 2;
+      showToast(`已开始连续预译 ${targetCount} 页`, 'info');
+      preTranslateBatchNow(targetCount)
+        .then(done => {
+          if (done > 0) {
+            showToast(`已预译完成 ${done} 页`, 'success');
+          } else {
+            showToast('后续页面均已有译文', 'info');
+          }
+        })
+        .catch(err => showToast(err instanceof Error ? err.message : '预译失败', 'error'));
+    },
+    [preloadCount, preTranslateBatchNow, showToast]
+  );
+
+  const handleCancelPreload = useCallback(() => {
+    cancelPreload();
+    showToast('已停止后续预译', 'info');
+  }, [cancelPreload, showToast]);
+
   const cachedPagesCount = Object.keys(translationCache).length;
   const isLookaheadCached =
     autoTranslate &&
@@ -535,6 +559,8 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         preloadProgress={preloadProgress}
         isLookaheadCached={isLookaheadCached}
         onTranslateCurrentPage={() => translateCurrentPage(true)}
+        onPreTranslateBatch={handlePreTranslateBatch}
+        onCancelPreload={handleCancelPreload}
         fontSize={fontSize}
         onChangeFontSize={setFontSize}
         readerFont={readerFont}
@@ -629,6 +655,8 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             onResetZoom={resetZoom}
             dimPdfInDark={dimPdfInDark}
             pageNumber={pageNumber}
+            numPages={numPages}
+            onChangePage={changePage}
             exactHighlightSpans={exactHighlightSpans}
             onDocumentLoadSuccess={onDocumentLoadSuccess}
             onPdfSelection={handlePdfSelection}
@@ -660,10 +688,15 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             error={error}
             ocrText={ocrCache[pageNumber]}
             pageNumber={pageNumber}
+            numPages={numPages}
+            onChangePage={changePage}
             fontSize={fontSize}
             readerFont={readerFont}
             fullWidthReading={fullWidthReading}
             autoTranslate={autoTranslate}
+            preloadCount={preloadCount}
+            isPreTranslating={isPreTranslating}
+            onPreTranslateBatch={handlePreTranslateBatch}
             clips={clips}
             onTranslateCurrentPage={() => translateCurrentPage(true)}
             onEnableAutoTranslateAndRun={() => {

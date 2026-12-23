@@ -35,6 +35,8 @@ import {
   Eye,
   ListTree,
   Sparkles,
+  FastForward,
+  Square,
 } from 'lucide-react';
 
 export interface ReaderHeaderProps {
@@ -82,6 +84,8 @@ export interface ReaderHeaderProps {
   preloadProgress: { done: number; total: number } | null;
   isLookaheadCached: boolean;
   onTranslateCurrentPage: () => void;
+  onPreTranslateBatch: (count?: number) => void;
+  onCancelPreload: () => void;
 
   // Typography & Source Zoom
   fontSize: number;
@@ -116,10 +120,11 @@ export interface ReaderHeaderProps {
 type ActivePopover = 'toc' | 'model' | 'strategy' | 'typography' | 'more' | null;
 
 const PRELOAD_OPTIONS: { value: PreloadCountOption; label: string }[] = [
-  { value: 0, label: '关闭' },
-  { value: 1, label: '+1 页' },
-  { value: 2, label: '+2 页' },
-  { value: 4, label: '+4 页' },
+  { value: 0, label: '关' },
+  { value: 1, label: '+1' },
+  { value: 2, label: '+2' },
+  { value: 3, label: '+3' },
+  { value: 4, label: '+4' },
 ];
 
 export function ReaderHeader({
@@ -160,6 +165,8 @@ export function ReaderHeader({
   preloadProgress,
   isLookaheadCached,
   onTranslateCurrentPage,
+  onPreTranslateBatch,
+  onCancelPreload,
   fontSize,
   onChangeFontSize,
   readerFont,
@@ -361,8 +368,8 @@ export function ReaderHeader({
         )}
       </div>
 
-      {/* 中央：页码步进 + [原文 | 双栏 | 译文] 三态视图切换（桌面端显示，移动端移至底部导航栏） */}
-      <div className={`${styles.headerCenter} ${styles.desktopOnly}`}>
+      {/* 中央：页码步进 + [原文 | 双栏 | 译文] 三态视图切换（桌面与横屏手机显示，竖屏手机移至底部导航栏） */}
+      <div className={`${styles.headerCenter} ${styles.headerCenterResponsive}`}>
         <div className={styles.pageStepper}>
           <button
             type="button"
@@ -623,27 +630,57 @@ export function ReaderHeader({
             {openPopover === 'strategy' && (
               <div
                 className={`${styles.popoverPanel} ${styles.popoverRight}`}
-                style={{ width: '256px' }}
+                style={{ width: '268px' }}
               >
                 <div className={styles.popoverSection}>
-                  <button
-                    type="button"
-                    className={styles.popoverActionBtn}
-                    onClick={() => {
-                      onTranslateCurrentPage();
-                      setOpenPopover(null);
-                    }}
-                    disabled={isTranslating}
-                  >
-                    <RefreshCw size={13} className={isTranslating ? styles.spinAnim : ''} />
-                    <span>
-                      {isTranslating
-                        ? '正在翻译本页...'
-                        : hasCachedTranslation
-                          ? `重译第 ${pageNumber} 页`
-                          : `翻译第 ${pageNumber} 页`}
-                    </span>
-                  </button>
+                  <div className={styles.popoverActionStack}>
+                    <button
+                      type="button"
+                      className={styles.popoverActionBtn}
+                      onClick={() => {
+                        onTranslateCurrentPage();
+                        setOpenPopover(null);
+                      }}
+                      disabled={isTranslating}
+                    >
+                      <RefreshCw size={13} className={isTranslating ? styles.spinAnim : ''} />
+                      <span>
+                        {isTranslating
+                          ? '正在翻译本页...'
+                          : hasCachedTranslation
+                            ? `重译第 ${pageNumber} 页`
+                            : `翻译第 ${pageNumber} 页`}
+                      </span>
+                    </button>
+
+                    {isPreTranslating ? (
+                      <button
+                        type="button"
+                        className={styles.popoverActionBtn}
+                        onClick={onCancelPreload}
+                      >
+                        <Square size={11} />
+                        <span>
+                          停止预译
+                          {preloadProgress ? `（${preloadProgress.done}/${preloadProgress.total}）` : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.popoverActionBtn}
+                        onClick={() => {
+                          onPreTranslateBatch(preloadCount > 0 ? preloadCount : 2);
+                          setOpenPopover(null);
+                        }}
+                      >
+                        <FastForward size={13} />
+                        <span>
+                          {`立即连译 ${preloadCount > 0 ? preloadCount : 2} 页`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className={styles.popoverSection}>
@@ -846,14 +883,17 @@ export function ReaderHeader({
             title="更多操作"
           >
             <MoreHorizontal size={16} />
+            {(isPreTranslating || isTranslating) && (
+              <span className={styles.headerActivityDot} aria-hidden="true" />
+            )}
           </button>
 
           {openPopover === 'more' && (
             <div
               className={`${styles.popoverPanel} ${styles.popoverRight}`}
-              style={{ width: '240px', padding: '6px' }}
+              style={{ width: '264px', padding: '8px' }}
             >
-              {/* 移动端快捷入口：翻译 / 自动连译 / 切换模型 */}
+              {/* 移动端与横屏手机快捷入口：翻译 / 连译 / 自动翻译 / 预译页数 / 模型 */}
               <div className={styles.mobileOnlyBlock}>
                 {layoutMode !== 'source' && (
                   <>
@@ -878,6 +918,36 @@ export function ReaderHeader({
                             : `翻译第 ${pageNumber} 页`}
                       </span>
                     </button>
+
+                    {isPreTranslating ? (
+                      <button
+                        type="button"
+                        className={styles.menuItem}
+                        onClick={() => {
+                          onCancelPreload();
+                          setOpenPopover(null);
+                        }}
+                      >
+                        <Square size={13} className={styles.menuItemIcon} />
+                        <span>
+                          停止预译
+                          {preloadProgress ? `（${preloadProgress.done}/${preloadProgress.total}）` : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.menuItem}
+                        onClick={() => {
+                          onPreTranslateBatch(preloadCount > 0 ? preloadCount : 2);
+                          setOpenPopover(null);
+                        }}
+                      >
+                        <FastForward size={14} className={styles.menuItemIcon} />
+                        <span>{`立即连译 ${preloadCount > 0 ? preloadCount : 2} 页`}</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       className={styles.menuItem}
@@ -887,6 +957,31 @@ export function ReaderHeader({
                       <span>翻页自动翻译</span>
                       <span className={styles.menuItemMeta}>{autoTranslate ? '开' : '关'}</span>
                     </button>
+
+                    <div className={styles.mobilePreloadSection}>
+                      <div className={styles.mobilePreloadLabel}>
+                        <span>提前预译页数</span>
+                        {isPreTranslating && preloadProgress && (
+                          <span className={styles.mobilePreloadStatus}>
+                            {preloadProgress.done}/{preloadProgress.total}
+                          </span>
+                        )}
+                      </div>
+                      <div className={styles.preloadGrid}>
+                        {PRELOAD_OPTIONS.map(opt => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={`${styles.preloadOption} ${
+                              preloadCount === opt.value ? styles.preloadOptionActive : ''
+                            }`}
+                            onClick={() => onChangePreloadCount(opt.value)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </>
                 )}
                 {layoutMode !== 'source' && hasOcrCache && (
