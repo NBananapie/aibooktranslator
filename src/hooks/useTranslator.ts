@@ -5,12 +5,10 @@ import { pdfjs } from 'react-pdf';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { AppSettings } from '@/context/AppContext';
-import { HistoryRecord, setPageTranslation } from '@/lib/db';
-import { executeTranslateStream } from '@/lib/llmClient';
-import { consumeTextStream, readErrorResponse } from '@/lib/llm/protocol';
+import { CachedPaperRecord, updateCachedPaper } from '@/lib/db';
+import { streamPageTranslation } from '@/lib/apiClient';
 import { extractPdfTextWithHierarchy, parseTranslationOutput } from '@/services/alignmentEngine';
 import { analyzePageLayout } from '@/services/layoutAnalysisEngine';
-import { schedulePush } from '@/services/cloudSyncService';
 import { getLookaheadPagesToPreload } from '@/lib/pageRanges';
 
 export interface UseTranslatorOptions {
@@ -20,8 +18,8 @@ export interface UseTranslatorOptions {
   numPages: number;
   settings: AppSettings;
   preloadCount?: number;
-  dbRecord: HistoryRecord | null;
-  setDbRecord: React.Dispatch<React.SetStateAction<HistoryRecord | null>>;
+  dbRecord: CachedPaperRecord | null;
+  setDbRecord: React.Dispatch<React.SetStateAction<CachedPaperRecord | null>>;
 }
 
 interface StreamState {
@@ -35,7 +33,6 @@ interface PageMessage {
   text: string;
 }
 
-/** 上一页结尾作为跨页上下文的最大字符数 */
 const PREVIOUS_TAIL_CHARS = 400;
 
 function isAbortError(err: unknown): boolean {
@@ -46,7 +43,6 @@ function isTextItem(item: unknown): item is TextItem {
   return typeof item === 'object' && item !== null && 'str' in item;
 }
 
-/** 提取单页原文：优先使用版面分析得到的段落块，失败时退回按字号分级的纯文本 */
 export async function extractPageText(doc: PDFDocumentProxy, page: number): Promise<string> {
   const pdfPage = await doc.getPage(page);
   const textContent = await pdfPage.getTextContent();
@@ -55,7 +51,6 @@ export async function extractPageText(doc: PDFDocumentProxy, page: number): Prom
   return blocks.length > 0 ? blocks.map(b => b.text).join('\n\n') : extractPdfTextWithHierarchy(items);
 }
 
-/** 上一页末尾的一段文字，从单词边界开始截取 */
 async function getPreviousPageTail(doc: PDFDocumentProxy, page: number): Promise<string> {
   if (page <= 1) return '';
   const text = (await extractPageText(doc, page - 1)).trim();
@@ -66,7 +61,16 @@ async function getPreviousPageTail(doc: PDFDocumentProxy, page: number): Promise
 }
 
 export function useTranslator(options: UseTranslatorOptions) {
-  const { file, pdfDocument, pageNumber, numPages, settings, preloadCount = 2, dbRecord, setDbRecord } = options;
+  const {
+    file,
+    pdfDocument,
+    pageNumber,
+    numPages,
+    settings,
+    preloadCount = 2,
+    dbRecord,
+    setDbRecord,
+  } = options;
 
   const [stream, setStream] = useState<StreamState | null>(null);
   const [translatingPage, setTranslatingPage] = useState<number | null>(null);
@@ -74,9 +78,13 @@ export function useTranslator(options: UseTranslatorOptions) {
   const [pageError, setPageError] = useState<PageMessage | null>(null);
   const [autoTranslate, setAutoTranslate] = useState<boolean>(false);
   const [preloadingPages, setPreloadingPages] = useState<number[] | null>(null);
-  const [preloadProgress, setPreloadProgress] = useState<{ total: number; done: number }>({ total: 0, done: 0 });
+  const [preloadProgress, setPreloadProgress] = useState<{ total: number; done: number }>({
+    total: 0,
+    done: 0,
+  });
 
   const translationCache = useMemo(() => dbRecord?.translations ?? {}, [dbRecord?.translations]);
+  const ocrPages = dbRecord?.ocrPages;
   const translationCacheRef = useRef<Record<number, string>>(translationCache);
   const currentPageRef = useRef<number>(pageNumber);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -88,7 +96,6 @@ export function useTranslator(options: UseTranslatorOptions) {
     translationCacheRef.current = translationCache;
   }, [translationCache]);
 
-  // 翻页时取消进行中的当前页翻译，并检测本页是否有内嵌文本层
   useEffect(() => {
     currentPageRef.current = pageNumber;
     abortControllerRef.current?.abort();
@@ -99,18 +106,16 @@ export function useTranslator(options: UseTranslatorOptions) {
     extractPageText(pdfDocument, pageNumber)
       .then(txt => {
         if (!cancelled) {
-          setNoTextPage(txt.trim() ? null : pageNumber);
+          const hasOcr = Boolean(ocrPages?.[pageNumber]?.trim());
+          setNoTextPage(txt.trim() || hasOcr ? null : pageNumber);
         }
       })
-      .catch(() => {
-        // 忽略翻页读取异常
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [pageNumber, pdfDocument]);
+  }, [pageNumber, pdfDocument, ocrPages]);
 
-  // 切换文档或卸载时取消所有请求
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
@@ -137,54 +142,61 @@ export function useTranslator(options: UseTranslatorOptions) {
     [getPdfDoc]
   );
 
-  /** 写入本地数据库、更新内存状态，并安排云端增量同步 */
-  const persistTranslation = useCallback(
+  const persistLocalTranslationCache = useCallback(
     async (page: number, text: string) => {
       if (!recordId) return;
-      const updated = await setPageTranslation(recordId, page, text);
-      if (!updated) return;
-      setDbRecord(prev =>
-        prev && prev.id === updated.id
-          ? { ...prev, translations: updated.translations, translationTimes: updated.translationTimes }
-          : prev
-      );
-      if (settings.syncKey?.trim() && settings.autoCloudSync !== false) {
-        schedulePush(recordId, settings.syncKey);
+      const updated = await updateCachedPaper(recordId, cur => {
+        const nextTranslations = { ...cur.translations, [page]: text };
+        return {
+          ...cur,
+          translations: nextTranslations,
+          translatedPageCount: Object.keys(nextTranslations).length,
+          updatedAt: Date.now(),
+        };
+      });
+      if (updated) {
+        setDbRecord(prev =>
+          prev && prev.id === updated.id
+            ? {
+                ...prev,
+                translations: updated.translations,
+                translatedPageCount: updated.translatedPageCount,
+              }
+            : prev
+        );
       }
     },
-    [recordId, setDbRecord, settings.syncKey, settings.autoCloudSync]
+    [recordId, setDbRecord]
   );
 
-  /** 请求模型翻译一段文本，返回清洗后的 Markdown */
   const requestTranslation = useCallback(
     async (
-      text: string,
+      sourceText: string,
+      targetPage: number,
       previousPageTail: string,
+      force: boolean,
       signal: AbortSignal,
       onStream?: (raw: string) => void
     ): Promise<string> => {
-      const response = await executeTranslateStream({
-        text,
+      if (!recordId) throw new Error('文献尚未就绪');
+      const raw = await streamPageTranslation({
+        paperId: recordId,
+        pageNumber: targetPage,
+        sourceText,
         previousPageTail,
-        apiKey: settings.apiKey,
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        provider: settings.provider,
         customPrompt: settings.customPrompt,
+        modelTier: settings.modelTier,
+        force,
         signal,
+        onProgress: onStream,
       });
-      if (!response.ok) {
-        throw new Error(await readErrorResponse(response, '翻译请求失败'));
-      }
-      const raw = await consumeTextStream(response, onStream);
       return parseTranslationOutput(raw).cleanMarkdown;
     },
-    [settings.apiKey, settings.baseUrl, settings.model, settings.provider, settings.customPrompt]
+    [recordId, settings.customPrompt, settings.modelTier]
   );
 
-  /** 翻译指定文本并作为某页译文保存（也用于 OCR 结果翻译） */
   const executeTranslateText = useCallback(
-    async (sourceText: string, targetPage: number, previousPageTail = '') => {
+    async (sourceText: string, targetPage: number, previousPageTail = '', force = true) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -194,19 +206,29 @@ export function useTranslator(options: UseTranslatorOptions) {
       setStream({ page: targetPage, text: '', thinking: false });
 
       try {
-        const clean = await requestTranslation(sourceText, previousPageTail, controller.signal, raw => {
-          if (currentPageRef.current !== targetPage) return;
-          setStream({
-            page: targetPage,
-            text: parseTranslationOutput(raw).cleanMarkdown,
-            thinking: raw.includes('<think>'),
-          });
-        });
-        if (clean) await persistTranslation(targetPage, clean);
+        const clean = await requestTranslation(
+          sourceText,
+          targetPage,
+          previousPageTail,
+          force,
+          controller.signal,
+          raw => {
+            if (currentPageRef.current !== targetPage) return;
+            setStream({
+              page: targetPage,
+              text: parseTranslationOutput(raw).cleanMarkdown,
+              thinking: raw.includes('<think>'),
+            });
+          }
+        );
+        if (clean) await persistLocalTranslationCache(targetPage, clean);
       } catch (err) {
         if (isAbortError(err)) return;
         console.error(err);
-        setPageError({ page: targetPage, text: err instanceof Error ? err.message : '翻译过程中出现异常。' });
+        setPageError({
+          page: targetPage,
+          text: err instanceof Error ? err.message : '翻译请求异常',
+        });
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
@@ -215,10 +237,9 @@ export function useTranslator(options: UseTranslatorOptions) {
         setTranslatingPage(prev => (prev === targetPage ? null : prev));
       }
     },
-    [requestTranslation, persistTranslation]
+    [requestTranslation, persistLocalTranslationCache]
   );
 
-  /** 翻译当前页；force 为 true 时忽略已有缓存重新翻译 */
   const translateCurrentPage = useCallback(
     async (force = false) => {
       if (!file && !pdfDocument) return;
@@ -229,32 +250,36 @@ export function useTranslator(options: UseTranslatorOptions) {
       setPageError(null);
       try {
         const doc = await getPdfDoc();
-        if (!doc) return;
-        const text = await extractPageText(doc, targetPage);
+        const ocrExisting = ocrPages?.[targetPage]?.trim() || '';
+        const text = ocrExisting || (doc ? await extractPageText(doc, targetPage) : '');
         if (!text.trim()) {
           setNoTextPage(targetPage);
           return;
         }
         setNoTextPage(prev => (prev === targetPage ? null : prev));
-        const previousTail = await getPreviousPageTail(doc, targetPage);
-        await executeTranslateText(text, targetPage, previousTail);
+        const previousTail = doc ? await getPreviousPageTail(doc, targetPage) : '';
+        await executeTranslateText(text, targetPage, previousTail, force);
       } catch (err) {
         if (isAbortError(err)) return;
-        console.error(err);
-        setPageError({ page: targetPage, text: err instanceof Error ? err.message : '翻译过程中出现异常。' });
+        setPageError({
+          page: targetPage,
+          text: err instanceof Error ? err.message : '翻译请求异常',
+        });
       } finally {
-        setTranslatingPage(prev => (prev === targetPage && !abortControllerRef.current ? null : prev));
+        setTranslatingPage(prev =>
+          prev === targetPage && !abortControllerRef.current ? null : prev
+        );
       }
     },
-    [file, pdfDocument, pageNumber, getPdfDoc, executeTranslateText]
+    [file, pdfDocument, pageNumber, getPdfDoc, ocrPages, executeTranslateText]
   );
 
-  /** 后台预翻译后续窗口页面（仅检查未来 maxCount 页，跳过已有译文与无文本页面），可被取消 */
   const preTranslatePipeline = useCallback(
     async (startPage: number, maxCount = preloadCount) => {
       if (
         maxCount <= 0 ||
         (!file && !pdfDocument) ||
+        !recordId ||
         (preloadAbortRef.current && !preloadAbortRef.current.signal.aborted)
       ) {
         return;
@@ -285,8 +310,14 @@ export function useTranslator(options: UseTranslatorOptions) {
               const text = await extractPageText(doc, targetPage);
               if (text.trim()) {
                 const previousTail = await getPreviousPageTail(doc, targetPage);
-                const clean = await requestTranslation(text, previousTail, controller.signal);
-                if (clean) await persistTranslation(targetPage, clean);
+                const clean = await requestTranslation(
+                  text,
+                  targetPage,
+                  previousTail,
+                  false,
+                  controller.signal
+                );
+                if (clean) await persistLocalTranslationCache(targetPage, clean);
               }
             }
           } catch (err) {
@@ -296,8 +327,6 @@ export function useTranslator(options: UseTranslatorOptions) {
           doneCount++;
           setPreloadProgress({ total: pagesToPreload.length, done: doneCount });
         }
-      } catch (err) {
-        if (!isAbortError(err)) console.error('Pipeline pre-translation error:', err);
       } finally {
         if (preloadAbortRef.current === controller) {
           preloadAbortRef.current = null;
@@ -306,23 +335,25 @@ export function useTranslator(options: UseTranslatorOptions) {
         }
       }
     },
-    [preloadCount, file, pdfDocument, numPages, getPdfDoc, requestTranslation, persistTranslation]
+    [
+      preloadCount,
+      file,
+      pdfDocument,
+      recordId,
+      numPages,
+      getPdfDoc,
+      requestTranslation,
+      persistLocalTranslationCache,
+    ]
   );
 
-  // 自动翻译：当前页无缓存时延迟翻译，并根据用户设定的 preloadCount 预翻译后续页面
   const onAutoTranslatePage = useEffectEvent((page: number, count: number) => {
     const isCurrentCached = Boolean(translationCacheRef.current[page]);
-    if (isCurrentCached && count <= 0) {
-      return undefined;
-    }
-    const delayMs = isCurrentCached ? 120 : 320;
+    if (isCurrentCached && count <= 0) return undefined;
+    const delayMs = isCurrentCached ? 120 : 300;
     const timer = setTimeout(() => {
-      if (!isCurrentCached) {
-        translateCurrentPage();
-      }
-      if (count > 0) {
-        preTranslatePipeline(page, count);
-      }
+      if (!isCurrentCached) translateCurrentPage();
+      if (count > 0) preTranslatePipeline(page, count);
     }, delayMs);
     return () => clearTimeout(timer);
   });
@@ -336,9 +367,7 @@ export function useTranslator(options: UseTranslatorOptions) {
       const hasOverlap = preloadTargetPagesRef.current.some(
         p => p >= windowStart && p <= windowEnd
       );
-      if (!hasOverlap) {
-        preloadAbortRef.current.abort();
-      }
+      if (!hasOverlap) preloadAbortRef.current.abort();
     }
     if (!file || !autoTranslate) return;
     return onAutoTranslatePage(pageNumber, preloadCount);
@@ -361,7 +390,8 @@ export function useTranslator(options: UseTranslatorOptions) {
   const isNoTextPage = noTextPage === pageNumber && !cachedText && !(stream?.page === pageNumber);
 
   const setError = useCallback(
-    (message: string) => setPageError(message ? { page: currentPageRef.current, text: message } : null),
+    (message: string) =>
+      setPageError(message ? { page: currentPageRef.current, text: message } : null),
     []
   );
 
@@ -381,5 +411,6 @@ export function useTranslator(options: UseTranslatorOptions) {
     executeTranslateText,
     translateCurrentPage,
     preTranslatePipeline,
+    persistLocalTranslationCache,
   };
 }

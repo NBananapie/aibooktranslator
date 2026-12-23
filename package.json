@@ -1,23 +1,20 @@
 {
   "name": "bookreader",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:static": "next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
-    "db:migrate:local": "wrangler d1 migrations apply bookreader-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply bookreader-db --remote"
+    "dev:backend": "uv --directory backend run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
+    "test:backend": "uv --directory backend run pytest -q"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "1.20.16",
+    "katex": "^0.16.21",
     "lucide-react": "^1.39.0",
     "next": "16.4.5",
     "pdfjs-dist": "^5.4.296",
@@ -25,16 +22,18 @@
     "react-dom": "19.2.4",
     "react-markdown": "^10.1.0",
     "react-pdf": "^10.4.1",
-    "remark-gfm": "^4.0.1"
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.7",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
     "typescript": "^5",
-    "vitest": "4.1.0",
-    "wrangler": "4.158.0"
+    "vitest": "4.1.0"
   }
 }

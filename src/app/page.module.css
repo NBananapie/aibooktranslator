@@ -3317,3 +3317,766 @@
     padding: 22px 20px 64px;
   }
 }
+
+
+/* ==========================================================================
+   Academic Literature Workbench, KaTeX Math, ADK Multi-Session & Gemini Live
+   ========================================================================== */
+
+/* KaTeX formulas overflow safety in dual-column & dark mode */
+.markdownArticle :global(.katex-display),
+.assistantProse :global(.katex-display) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 2px;
+  margin: 0.85em 0;
+}
+
+.accountPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+  max-width: 240px;
+}
+
+.accountPill span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arxivImportBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.arxivInputWrap {
+  flex: 1;
+  min-width: 240px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.arxivInputWrap:focus-within {
+  border-color: var(--primary);
+}
+
+.inputPrefixIcon {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.arxivInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  outline: none;
+}
+
+.libraryControlsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.statusFilterTabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.statusFilterTab {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.statusFilterTab:hover {
+  color: var(--foreground);
+}
+
+.statusFilterTabActive {
+  background: var(--surface-1);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.libraryRightFilters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.librarySearchWrap {
+  width: 270px;
+  max-width: 72vw;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.librarySearchWrap:focus-within {
+  border-color: var(--primary);
+}
+
+.librarySearchInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.clearInputBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.tagFilterRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.tagFilterChip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.tagFilterChipActive {
+  border-color: var(--primary-border);
+  background: var(--primary-surface);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.emptyFilterState {
+  padding: 48px 20px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.paperAuthorsLine {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: -2px 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.paperTagsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.paperTagChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.paperTagRemove {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  padding: 0 1px;
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.paperTagRemove:hover {
+  color: var(--accent-rose);
+}
+
+.addTagMiniBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.addTagMiniBtn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.newTagInlineInput {
+  width: 96px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--primary);
+  background: var(--surface-1);
+  font-size: 11px;
+  outline: none;
+}
+
+.paperStatusSelect {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-base);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  outline: none;
+}
+
+/* Reader Header TOC & Model Tier */
+.tocPopoverPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 300px;
+  max-height: 420px;
+  z-index: 80;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tocPopoverTitle {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tocList {
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tocItemBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tocItemBtn:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.tocItemBtnActive {
+  background: var(--primary-surface);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.tocItemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tocItemPage {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.modelTierPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-base);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.modelTierPill:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+/* Companion Drawer Multi-Session, Tool Badges, Inline Page Jump & Clip Notes */
+.sessionToolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-base);
+  flex-shrink: 0;
+}
+
+.sessionSelect {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--foreground);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.sessionIconBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sessionIconBtn:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+.liveTogglePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.liveTogglePillOpen {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.liveTogglePillActive {
+  border-color: rgba(47, 111, 78, 0.35);
+  background: rgba(47, 111, 78, 0.12);
+  color: var(--accent-emerald);
+}
+
+.toolChipsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.toolUsedChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.voiceModalityBadge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--primary-surface);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.inlinePageRefChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 4px;
+  border: 1px solid var(--primary-border);
+  background: var(--primary-surface);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inlinePageRefChip:hover {
+  background: var(--primary);
+  color: #FAF9F5;
+}
+
+.attachVisionBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-base);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.attachVisionBtnActive {
+  border-color: var(--primary);
+  background: var(--primary-surface);
+  color: var(--primary);
+}
+
+.clipNoteDisplay {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: pre-wrap;
+}
+
+.clipNoteEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clipNoteTextarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--primary);
+  background: var(--surface-1);
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+
+.clipNoteEditorActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Gemini Live 1 Voice & Vision Cabin */
+.liveCabinCard {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.liveCabinHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.liveCabinStatusRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.liveStatusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.liveStatusDotOn {
+  background: var(--accent-emerald);
+  box-shadow: 0 0 0 3px rgba(47, 111, 78, 0.2);
+}
+
+.liveStatusDotPending {
+  background: var(--primary);
+}
+
+.liveCabinTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.liveCabinControls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.liveStartBtn,
+.liveStopBtn,
+.liveIconBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.liveStartBtn {
+  border: none;
+  background: var(--primary);
+  color: #FAF9F5;
+}
+
+.liveStopBtn {
+  border: none;
+  background: var(--accent-rose);
+  color: #FFFFFF;
+}
+
+.liveIconBtn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+
+.liveIconBtnMuted {
+  border-color: var(--accent-rose);
+  color: var(--accent-rose);
+}
+
+.liveVisionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.liveVisionToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.liveVisionToggle input {
+  accent-color: var(--primary);
+}
+
+.liveVisionSyncedTag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-1);
+  color: var(--accent-emerald);
+}
+
+.liveToolRunningBar {
+  font-size: 11px;
+  color: var(--primary);
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--primary-surface);
+}
+
+.liveErrorText {
+  font-size: 11px;
+  color: var(--accent-rose);
+}
+
+.liveCaptionsBox {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 88px;
+  overflow-y: auto;
+}
+
+.liveCaptionLine {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.liveCaptionSpeaker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.liveCaptionUser .liveCaptionSpeaker {
+  color: var(--text-muted);
+}
+
+.liveCaptionModel .liveCaptionSpeaker {
+  color: var(--primary);
+}
+
+.liveCaptionContent {
+  color: var(--foreground);
+  word-break: break-word;
+}
+
+/* Settings Modal Account Status */
+.accountStatusBox {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-base);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.accountStatusHeader {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.accountStatusMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settingsSelect {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-base);
+  color: var(--foreground);
+  font-size: 13px;
+  outline: none;
+}

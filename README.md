@@ -1,105 +1,62 @@
-# AI PDF Translator（aibooktranslator）
+# 阅译 · 私有学术文献研读工作台
 
-浏览器端的 PDF 双栏翻译阅读器：左侧显示 PDF 原文，右侧流式显示译文（Markdown）。支持划词解释、知识剪藏、扫描页 OCR，以及端到端加密的多设备同步。
+面向个人学术精读的私有双栏文献工作台。前端基于 Next.js 16 + KaTeX，后端基于 Python FastAPI + Google ADK + Gemini Live 1，单容器全栈部署在 Google Cloud Run（`us-central1`），配合私有 Google Cloud Storage（GCS）与 Cloud Firestore 实现多设备实时同步，并通过 Cloudflare Zero Trust Access 边缘网关与容器内 RSA JWKS 签名校验双重保护私有访问。
 
-## 功能
+## 核心能力
 
-- **逐页流式翻译**：从 PDF 文本层提取段落（支持双栏版面），附带上一页结尾作为上下文，结果按页缓存在本地。开启自动翻译后会在后台预翻译后续页面。
-- **模型服务**：OpenAI 兼容协议（默认 Agnes `agnes-3.0-flash`，可切换 MiniMax、OpenAI 或任意兼容网关）与 Gemini 原生协议。
-- **划词伴读**：选中文字后可复制、剪藏或请模型解释，支持多轮追问。
-- **知识剪藏**：剪藏按页保存，可在原文和译文中标出，可导出为 Markdown。
-- **OCR**：扫描页可手动调用百度飞桨 AI Studio PaddleOCR 识别后再翻译。
-- **云同步**：设置同步口令后，译文、剪藏和阅读进度以每页、每条为单位加密同步到 Cloudflare D1。
-
-## 数据与隐私
-
-| 数据 | 存放位置 |
-|---|---|
-| PDF 原文件 | 只保存在本浏览器 IndexedDB，不上传 |
-| 译文、剪藏、阅读进度 | 本浏览器 IndexedDB；开启同步后以密文形式存入 D1 |
-| 用户自填的 API Key、OCR Token、同步口令 | 本浏览器 localStorage（明文） |
-
-- 首次使用可在「引擎与服务商配置」中前往 `https://apihub.agnes-ai.com` 免费注册获取 API Key。填写了 API Key 时，浏览器优先直连模型服务；只有服务商不允许浏览器跨域访问时，才通过本站 `/api/translate`、`/api/explain` 转发，此时 Key 和待翻译文本会经过本站服务端（不存储）。
-- 默认不开放游客服务端内置额度（`ALLOW_SERVER_API_KEY="false"`）；如需在私有部署中开放内置额度，可将 `ALLOW_SERVER_API_KEY` 设为 `true` 并配置 `API_KEY`（按 IP 限流）。
-- 云同步：同步口令只在本地使用。客户端用 PBKDF2（60 万次）+ HKDF 从口令派生两把独立密钥：一把作为访问凭证发给服务端（服务端只保存其 SHA-256），另一把用于 AES-GCM 加密，服务端拿不到。每条密文绑定书籍指纹和页码/剪藏 ID。口令丢失后云端数据无法恢复。
+- **私有在线与个人额度托管**：通过 Cloudflare Access 登录本人账号后即可在电脑、平板与手机端访问；大模型额度统一在服务端 GCP Secret Manager（`GEMINI_API_KEY`）或 GCP 项目原生额度（`GOOGLE_GENAI_USE_ENTERPRISE=TRUE`）托管，无需在各终端手填 API Key 或加密同步口令。
+- **云端文献库与一键导入**：支持本地 PDF 上传、ArXiv 编号 / 链接自动抓取（自动提取标题、作者、摘要、分类标签与章节目录 TOC），PDF 原文件存入私有 GCS 并在浏览器 IndexedDB 本地缓存，支持待读/在读/已归档筛选、自定义标签与全文检索。
+- **学术排版与视觉公式 OCR**：译文与对话全面支持 LaTeX 数学公式（`remark-math` + `rehype-katex`）与参考文献编号保留；扫描页或复杂公式页直接使用内置 Gemini 多模态视觉引擎还原 Markdown + LaTeX。
+- **Google ADK 多智能体研读**：支持每篇文献创建多个独立持久化对话线程；内置论文结构化拆解子智能体、全文跨页检索、跨文献库检索、ArXiv / Semantic Scholar 引文查证、Google Search 联网查证、自动写入云端书摘批注及控制阅读器自动跳页高亮。
+- **Gemini Live 1 实时语音与页面视觉伴读**：基于 ADK `Runner.run_live()` 与 `gemini-live-1`（`v1beta`），支持 16kHz 麦克风采集、24kHz 无缝语音播放、随时打断（Barge-in）、实时双语滚动字幕、翻页自动同步 PDF 页面画面讲图表公式，以及语音触发翻页与记笔记。
 
 ## 本地开发
 
-需要 Node.js 20 及以上。
+需要 Node.js 22+、Python 3.12+ 与 `uv`。
 
-```bash
+1. 复制 `.env.example` 为 `.env.local`，保持 `ENV=development`、`STORAGE_BACKEND=local`、`DEV_AUTH_EMAIL=dev@localhost`，并填入 `GEMINI_API_KEY`。
+2. 安装依赖并启动前后端：
+
+```powershell
 npm install
-cp .dev.vars.example .dev.vars        # 仅 npm run preview 需要
-# 新建 .env.local，内容见下方“环境变量”
-npm run db:migrate:local               # 初始化本地 D1（next dev 中的绑定为本地模拟）
-npm run dev                            # http://localhost:3000
+uv --directory backend sync --python 3.12 --dev
+
+# 终端 1：启动 Python FastAPI + ADK 后端 (http://127.0.0.1:8000)
+npm run dev:backend
+
+# 终端 2：启动 Next.js 开发前端 (http://localhost:3000)
+npm run dev
 ```
 
-常用命令：
+常用校验命令：
 
-| 命令 | 说明 |
-|---|---|
-| `npm run dev` | Next.js 开发服务器（可访问本地模拟的 D1 与限流绑定） |
-| `npm run typecheck` | TypeScript 类型检查 |
-| `npm run lint` | ESLint |
-| `npm test` | Vitest 单元测试 |
-| `npm run preview` | 用 OpenNext 构建并在本地 Workers 运行时中预览 |
-| `npm run cf-typegen` | 根据 `wrangler.jsonc` 重新生成 `cloudflare-env.d.ts` |
+```powershell
+npm run typecheck
+npm run lint
+npm test
+$env:NEXT_STATIC_EXPORT="1"; npm run build:static
 
-## 环境变量
-
-本地写在 `.env.local`（已被 `.gitignore` 忽略）；线上在 Cloudflare 控制台设置，密钥用 `npx wrangler secret put <名称>`。
-
-| 名称 | 必填 | 说明 |
-|---|---|---|
-| `ALLOW_SERVER_API_KEY` | 否 | 为 `true` 时，未填 Key 的用户可使用站点内置额度 |
-| `API_KEY` | 开放内置额度时必填 | 内置额度使用的模型服务 Key（密钥） |
-| `LLM_PROVIDER` | 否 | `openai`（默认）或 `gemini` |
-| `BASE_URL` | 否 | 内置额度的服务地址，默认 `https://apihub.agnes-ai.com/v1` |
-| `MODEL` | 否 | 内置额度的模型，默认 `agnes-3.0-flash` |
-| `PADDLEOCR_ACCESS_TOKEN` | 否 | 站点内置 OCR Token（用户未填写时使用，密钥） |
-| `PADDLEOCR_API_URL` | 否 | 站点内置 OCR 服务地址（使用内置 Token 时固定走此地址） |
-| `OCR_ALLOWED_HOSTS` | 否 | 额外允许的 OCR 服务域名，逗号分隔 |
-
-非敏感的 `LLM_PROVIDER`、`BASE_URL`、`MODEL`、`ALLOW_SERVER_API_KEY` 已写在 `wrangler.jsonc` 的 `vars` 中。
-
-## 部署（Cloudflare Workers + OpenNext）
-
-项目使用 [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare) 部署为 Cloudflare Worker。
-
-1. 登录：`npx wrangler login`
-2. D1 数据库已在 `wrangler.jsonc` 中绑定为 `DB`（`bookreader-db`）。应用迁移：`npm run db:migrate:remote`
-3. 设置密钥：`npx wrangler secret put API_KEY`（如需 OCR 内置额度再设置 `PADDLEOCR_ACCESS_TOKEN`）
-4. 部署：`npm run deploy`
-
-`wrangler.jsonc` 中声明了两个限流绑定（`LLM_RATE_LIMITER`：内置额度翻译/解释每 IP 每分钟 20 次；`API_RATE_LIMITER`：同步与 OCR 每 IP 每分钟 120 次），按需调整。
-
-> 从 Cloudflare Pages（`@cloudflare/next-on-pages`）迁移：OpenNext 部署目标是 Workers，需要在 Cloudflare 控制台新建 Worker（或通过 Workers Builds 连接仓库），把原 Pages 项目的自定义域名和环境变量迁到新 Worker，确认可用后再删除 Pages 项目。
-
-## 云同步数据迁移
-
-- `migrations/0001_book_sync_records.sql`：旧版同步表。`/api/sync` 现在只读。
-- `migrations/0002_sync_v2.sql`：新版按页/按剪藏存储的表，接口为 `/api/sync/v2`。
-- `migrations/0003_legacy_key_hash.sql`：为旧表增加 `sync_key_hash` 列，`/api/sync` 改为按 `SHA-256(口令)` 鉴权，客户端不再发送明文口令。
-
-用户在任一设备打开某本书时，客户端会读取旧表中该书的数据，合并到本地后以新格式加密推送。确认所有用户已迁移后，可删除旧表 `book_sync_records` 与 `/api/sync` 接口。
-
-## 目录结构
-
+uv --directory backend run ruff check .
+uv --directory backend run mypy app
+uv --directory backend run pytest -q
 ```
-src/
-  app/                 页面与 API 路由（api/translate、api/explain、api/ocr、api/sync、api/sync/v2）
-  components/          阅读器界面
-  hooks/               文档加载、翻译、剪藏、划词、原文版面数据
-  lib/
-    llm/               浏览器与服务端共用的提示词和流式协议
-    server/            服务端代理与 Cloudflare 绑定访问
-    crypto.ts          同步口令派生与加解密
-    db.ts              IndexedDB 存储
-    syncProtocol.ts    同步接口数据结构
-  services/            版面分析、同步、合并规则、导出、OCR
-migrations/            D1 迁移
+
+## Google Cloud 初始化与 GitHub Actions CI/CD
+
+1. 执行幂等初始化脚本创建 Artifact Registry、私有 GCS 桶、Firestore Native 数据库、`GEMINI_API_KEY` Secret 槽位以及 GitHub OIDC Workload Identity Federation 无密钥部署绑定：
+
+```powershell
+.\scripts\bootstrap-gcp.ps1 -ProjectId "<你的GCP项目ID>" -Region "us-central1" -GithubRepo "NBananapie/aibooktranslator"
 ```
+
+2. 写入 Gemini API Key 到 GCP Secret Manager：
+
+```powershell
+"你的GEMINI_API_KEY" | gcloud secrets versions add GEMINI_API_KEY --data-file=-
+```
+
+3. 在 Cloudflare Zero Trust 控制台为 `aitranslator.justganit.com` 创建 Access Application（仅放行你的邮箱），并将脚本输出的变量（含 `CF_ACCESS_TEAM_DOMAIN`、`CF_ACCESS_AUD`、`ALLOWED_USER_EMAILS`）填入 GitHub 仓库 `Settings -> Secrets and variables -> Actions -> Variables`。
+4. 推送至 `main` 分支后，GitHub Actions（[.github/workflows/ci.yml](.github/workflows/ci.yml)）将自动执行前后端质量门禁、多阶段构建推送镜像、部署 Cloud Run 并执行 `/api/health` 与未授权拦截冒烟校验。
 
 ## 许可证
 

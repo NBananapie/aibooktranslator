@@ -1,7 +1,12 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, startTransition } from 'react';
-import { ClipItem, activeClips, addHistoryClip, deleteHistoryClip } from '@/lib/db';
+import { ClipItem, activeClips, updateCachedPaper } from '@/lib/db';
+import {
+  createPaperClip,
+  deletePaperClipRemote,
+  patchPaperClip,
+} from '@/lib/apiClient';
 import { exportClipsAsMarkdown, formatClipsForClipboard } from '@/services/exportService';
 import { isValidClippedText } from './useTextSelection';
 import styles from '@/app/page.module.css';
@@ -9,38 +14,35 @@ import { FlightPayload } from '@/components/reader/ClipFlightCanvas';
 
 export interface UseClipsManagerOptions {
   fileId: string | null;
-  /** 当前未删除的剪藏（来自 IndexedDB 或云端合并后的记录） */
   initialClips?: ClipItem[];
-  file?: File | null;
-  /** 本地写入后回调，参数为记录中的全部剪藏（含删除墓碑） */
+  filename?: string;
   onClipsChange?: (allClips: ClipItem[]) => void;
 }
 
-function sameIds(a: ClipItem[], b: ClipItem[]): boolean {
-  return a.length === b.length && a.every((item, i) => item.id === b[i]?.id);
+function sameClipsSignature(a: ClipItem[], b: ClipItem[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, i) => item.id === b[i]?.id && item.note === b[i]?.note && item.text === b[i]?.text)
+  );
 }
 
 export function useClipsManager(options: UseClipsManagerOptions) {
-  const { fileId, initialClips, file, onClipsChange } = options;
+  const { fileId, initialClips, filename = 'paper.pdf', onClipsChange } = options;
 
-  // 过滤纯标点等无效历史数据
   const [clips, setClips] = useState<ClipItem[]>(() =>
-    (initialClips || []).filter(c => isValidClippedText(c.text))
+    activeClips(initialClips).filter(c => isValidClippedText(c.text))
   );
 
-  // 记录异步加载或云端合并后同步到本地状态（渲染期间按 id 比较后更新，避免多余的 effect）
   const [prevInitialClips, setPrevInitialClips] = useState(initialClips);
   if (initialClips !== prevInitialClips) {
     setPrevInitialClips(initialClips);
-    const valid = (initialClips || []).filter(c => isValidClippedText(c.text));
-    if (!sameIds(clips, valid)) setClips(valid);
+    const valid = activeClips(initialClips).filter(c => isValidClippedText(c.text));
+    if (!sameClipsSignature(clips, valid)) setClips(valid);
   }
 
   const [isClipsDrawerOpen, setIsClipsDrawerOpen] = useState<boolean>(false);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const absorbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // 剪藏飞行动画载荷
   const [flightPayload, setFlightPayload] = useState<FlightPayload | null>(null);
 
   useEffect(() => {
@@ -49,7 +51,6 @@ export function useClipsManager(options: UseClipsManagerOptions) {
     };
   }, []);
 
-  // 动画落地时，侧边栏把手播放吸入脉冲
   const handleAbsorb = useCallback(() => {
     const btn = toggleBtnRef.current;
     if (!btn) return;
@@ -66,21 +67,29 @@ export function useClipsManager(options: UseClipsManagerOptions) {
     setFlightPayload(null);
   }, []);
 
-  const applyRecordClips = (allClips: ClipItem[] | undefined) => {
-    if (!allClips) return;
-    const visible = activeClips(allClips).filter(c => isValidClippedText(c.text));
-    // 降低重渲染优先级，避免阻塞飞行动画
-    startTransition(() => {
-      setClips(visible);
-      onClipsChange?.(allClips);
-    });
-  };
+  const commitClipsList = useCallback(
+    async (nextClips: ClipItem[]) => {
+      const visible = activeClips(nextClips).filter(c => isValidClippedText(c.text));
+      if (fileId) {
+        await updateCachedPaper(fileId, cur => ({
+          ...cur,
+          clips: visible,
+          clipCount: visible.length,
+        })).catch(console.error);
+      }
+      startTransition(() => {
+        setClips(visible);
+        onClipsChange?.(visible);
+      });
+    },
+    [fileId, onClipsChange]
+  );
 
-  // 1. 播放飞行动画并持久化剪藏
   const addClip = async (
     textToClip: string,
     pageNumber: number,
-    startBoundingRect?: { top: number; left: number; width?: number; height?: number }
+    startBoundingRect?: { top: number; left: number; width?: number; height?: number },
+    note = ''
   ): Promise<ClipItem | undefined> => {
     if (!isValidClippedText(textToClip) || !fileId) return;
 
@@ -94,7 +103,6 @@ export function useClipsManager(options: UseClipsManagerOptions) {
     const startX = startRect.left + (startRect.width || 120) / 2;
     const startY = startRect.top + (startRect.height || 32) / 2;
 
-    // 侧栏打开时飞向右侧栏顶部标签区，收起时精准飞向顶栏最右侧 ◫ 图标按钮
     let targetX: number;
     let targetY: number;
     const btnRect = toggleBtnRef.current?.getBoundingClientRect();
@@ -112,45 +120,82 @@ export function useClipsManager(options: UseClipsManagerOptions) {
     setFlightPayload({ startX, startY, targetX, targetY, text: textToClip });
 
     const now = Date.now();
-    const newClip: ClipItem = {
+    const optimistic: ClipItem = {
       id: crypto.randomUUID(),
       pageNumber,
       text: textToClip,
       sourceText: `第 ${pageNumber} 页书摘`,
+      note,
       createdAt: now,
       updatedAt: now,
     };
 
-    const updated = await addHistoryClip(fileId, newClip);
-    applyRecordClips(updated?.clips);
-    return newClip;
+    const nextList = [optimistic, ...clips.filter(c => c.id !== optimistic.id)];
+    await commitClipsList(nextList);
+
+    try {
+      const saved = await createPaperClip(fileId, {
+        id: optimistic.id,
+        pageNumber,
+        text: textToClip,
+        sourceText: optimistic.sourceText,
+        note,
+      });
+      await commitClipsList([saved, ...clips.filter(c => c.id !== saved.id)]);
+      return saved;
+    } catch (err) {
+      console.error('保存云端书摘失败', err);
+      return optimistic;
+    }
   };
 
-  // 2. 删除剪藏（本地保留墓碑以便同步删除）
+  const updateClipNote = async (clipId: string, note: string) => {
+    if (!fileId) return;
+    const nextList = clips.map(c =>
+      c.id === clipId ? { ...c, note, updatedAt: Date.now() } : c
+    );
+    await commitClipsList(nextList);
+    try {
+      await patchPaperClip(fileId, clipId, { note });
+    } catch (err) {
+      console.error('同步书摘批注失败', err);
+    }
+  };
+
+  const mergeExternalClip = useCallback(
+    async (clip: ClipItem) => {
+      const nextList = [clip, ...clips.filter(c => c.id !== clip.id)];
+      await commitClipsList(nextList);
+      handleAbsorb();
+    },
+    [clips, commitClipsList, handleAbsorb]
+  );
+
   const deleteClip = async (clipId: string) => {
     if (!fileId) return;
-    const updated = await deleteHistoryClip(fileId, clipId);
-    applyRecordClips(updated?.clips);
+    const nextList = clips.filter(c => c.id !== clipId);
+    await commitClipsList(nextList);
+    try {
+      await deletePaperClipRemote(fileId, clipId);
+    } catch (err) {
+      console.error('删除云端书摘失败', err);
+    }
   };
 
-  // 3. 复制单条剪藏
   const copyClip = (text: string) => {
     navigator.clipboard?.writeText(text).catch(err => console.error('Copy failed', err));
   };
 
-  // 4. 复制全部剪藏
   const copyAllClips = () => {
     if (clips.length === 0) return;
     navigator.clipboard?.writeText(formatClipsForClipboard(clips)).catch(err => console.error('Copy failed', err));
   };
 
-  // 5. 导出剪藏为 Markdown 文件
   const exportClips = () => {
-    if (clips.length === 0 || !file) return;
-    exportClipsAsMarkdown({ filename: file.name, clips });
+    if (clips.length === 0) return;
+    exportClipsAsMarkdown({ filename, clips });
   };
 
-  // 6. 切换抽屉状态
   const toggleClipsDrawer = () => setIsClipsDrawerOpen(prev => !prev);
 
   return {
@@ -163,6 +208,8 @@ export function useClipsManager(options: UseClipsManagerOptions) {
     handleAbsorb,
     handleFlightComplete,
     addClip,
+    updateClipNote,
+    mergeExternalClip,
     deleteClip,
     copyClip,
     copyAllClips,

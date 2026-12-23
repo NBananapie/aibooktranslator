@@ -1,5 +1,3 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
 # dependencies
 /node_modules
 /.pnp
@@ -9,6 +7,18 @@
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
+
+# python backend
+/backend/.venv/
+/backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/backend/static/
+/.local_data/
+/backend/.local_data/
 
 # testing
 /coverage
@@ -32,6 +42,7 @@ yarn-error.log*
 
 # env files
 .env*
+!.env.example
 .env*.local
 
 # vercel
@@ -41,11 +52,5 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# 书籍文件不入库（版权与仓库体积）
+# local PDF files
 *.pdf
-
-# OpenNext / Wrangler 构建与本地状态
-/.open-next/
-/.wrangler/
-.dev.vars*
-!.dev.vars.example

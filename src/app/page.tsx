@@ -1,24 +1,28 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppContext } from '@/context/AppContext';
 import { useToast } from '@/components/Toast';
 import {
-  getAllHistoryRecords,
-  HistoryRecord,
-  activeClips,
-  createHistoryRecord,
-  deleteHistoryRecord,
-  savePdfData,
-  updateHistoryFilename,
-  updateHistoryRecord,
-  getHistoryRecordByFingerprint,
-  calculatePdfFingerprint,
+  CachedPaperRecord,
+  deleteCachedPaper,
+  getAllCachedPapers,
+  ReadingStatus,
+  saveCachedPaper,
+  saveCachedPdf,
 } from '@/lib/db';
-import { fetchCloudBookshelf, CloudBookMeta } from '@/services/cloudSyncService';
+import {
+  deletePaperRemote,
+  fetchPapers,
+  importPaperByUrlOrArxiv,
+  mergeDtoIntoCachedPaper,
+  PaperDto,
+  patchPaperMeta,
+  uploadPaperPdf,
+} from '@/lib/apiClient';
 import { ProgressRing } from '@/components/ProgressRing';
-import { SettingsModal, SettingsTabId } from '@/components/SettingsModal';
+import { SettingsModal } from '@/components/SettingsModal';
 import styles from './page.module.css';
 import {
   Sun,
@@ -29,15 +33,30 @@ import {
   Trash2,
   Check,
   X,
-  Cloud,
-  DownloadCloud,
   BookOpen,
-  KeyRound,
-  ArrowRight,
+  Search,
+  Link2,
+  Plus,
+  ShieldCheck,
+  RefreshCw,
+  Tag,
 } from 'lucide-react';
 
+const STATUS_TABS: { value: ReadingStatus | 'all'; label: string }[] = [
+  { value: 'all', label: '全部文献' },
+  { value: 'unread', label: '待读' },
+  { value: 'reading', label: '在读' },
+  { value: 'archived', label: '已归档' },
+];
+
+const STATUS_LABELS: Record<ReadingStatus, string> = {
+  unread: '待读',
+  reading: '在读',
+  archived: '已归档',
+};
+
 function formatTime(timestamp?: number): string {
-  if (!timestamp) return '从未';
+  if (!timestamp) return '刚刚';
   const now = Date.now();
   const diff = now - timestamp;
   if (diff < 60 * 1000) return '刚刚';
@@ -70,81 +89,131 @@ function renderBreakableTitle(title: string): React.ReactNode {
 
 export default function Home() {
   const router = useRouter();
-  const { settings, theme, toggleTheme } = useAppContext();
+  const { userProfile, profileError, settings, theme, toggleTheme } = useAppContext();
   const { showToast } = useToast();
 
-  const [history, setHistory] = useState<HistoryRecord[]>([]);
-  const [cloudBooks, setCloudBooks] = useState<CloudBookMeta[]>([]);
+  const [papers, setPapers] = useState<PaperDto[]>([]);
+  const [isLoadingLibrary, setIsLoadingLibrary] = useState<boolean>(true);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [arxivInput, setArxivInput] = useState<string>('');
+  const [isImportingUrl, setIsImportingUrl] = useState<boolean>(false);
+
+  const [statusFilter, setStatusFilter] = useState<ReadingStatus | 'all'>('all');
+  const [selectedTag, setSelectedTag] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedQuery, setDebouncedQuery] = useState<string>('');
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('llm');
   const [isDragging, setIsDragging] = useState(false);
 
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [editingCardName, setEditingCardName] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [addingTagPaperId, setAddingTagPaperId] = useState<string | null>(null);
+  const [newTagDraft, setNewTagDraft] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const openSettings = (tab: SettingsTabId = 'llm') => {
-    setSettingsTab(tab);
-    setIsSettingsOpen(true);
-  };
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 260);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const loadHistory = useCallback(async () => {
+  const loadLibrary = useCallback(async () => {
     try {
-      setHistory(await getAllHistoryRecords());
+      const remoteList = await fetchPapers({
+        status: statusFilter,
+        tag: selectedTag || undefined,
+        q: debouncedQuery || undefined,
+      });
+      setPapers(remoteList);
+
+      // 将最新元数据同步至本地缓存库以便阅读器秒开
+      const cachedList = await getAllCachedPapers();
+      const cacheMap = new Map<string, CachedPaperRecord>(cachedList.map(c => [c.id, c]));
+      await Promise.all(
+        remoteList.map(dto =>
+          saveCachedPaper(mergeDtoIntoCachedPaper(dto, cacheMap.get(dto.id)))
+        )
+      );
     } catch (err) {
-      console.error('Failed to load history', err);
+      console.error('Failed to load papers', err);
+      const fallback = await getAllCachedPapers().catch(() => []);
+      if (fallback.length > 0) setPapers(fallback);
+    } finally {
+      setIsLoadingLibrary(false);
     }
-    if (settings.syncKey?.trim()) {
-      fetchCloudBookshelf(settings.syncKey)
-        .then(setCloudBooks)
-        .catch(e => console.error('Failed to load cloud bookshelf', e));
-    } else {
-      setCloudBooks([]);
-    }
-  }, [settings.syncKey]);
+  }, [statusFilter, selectedTag, debouncedQuery]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadHistory();
-  }, [loadHistory]);
+    let active = true;
+    (async () => {
+      if (!active) return;
+      await loadLibrary();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadLibrary]);
 
-  const openReader = (id: string) => router.push(`/translate?id=${encodeURIComponent(id)}`);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadLibrary();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadLibrary]);
+
+  const allTags = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of papers) {
+      for (const t of p.tags || []) s.add(t);
+    }
+    if (selectedTag) s.add(selectedTag);
+    return Array.from(s).sort();
+  }, [papers, selectedTag]);
+
+  const openReader = (id: string) => router.push(`/translate/?id=${encodeURIComponent(id)}`);
 
   const handleFileUpload = async (file: File) => {
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      showToast('请选择标准的 PDF 格式文件', 'warning');
+      showToast('请选择标准的 PDF 文献文件', 'warning');
       return;
     }
 
+    setIsUploading(true);
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const fingerprint = await calculatePdfFingerprint(arrayBuffer);
-
-      const existing = await getHistoryRecordByFingerprint(fingerprint);
-      if (existing) {
-        await savePdfData(existing.id, arrayBuffer);
-        await updateHistoryRecord(existing.id, r => ({ ...r, lastReadTime: Date.now() }));
-        openReader(existing.id);
-        return;
-      }
-
-      const now = Date.now();
-      const record: HistoryRecord = {
-        id: crypto.randomUUID(),
-        fingerprint,
-        filename: file.name,
-        date: now,
-        lastReadTime: now,
-        translations: {},
-        clips: [],
-      };
-      await createHistoryRecord(record, arrayBuffer);
-      openReader(record.id);
+      const [arrayBuffer, dto] = await Promise.all([
+        file.arrayBuffer(),
+        uploadPaperPdf(file, selectedTag ? [selectedTag] : []),
+      ]);
+      await saveCachedPaper(mergeDtoIntoCachedPaper(dto));
+      await saveCachedPdf(dto.id, arrayBuffer, dto.fingerprint);
+      showToast('文献已存入私有云并完成全文索引', 'success');
+      openReader(dto.id);
     } catch (err) {
-      console.error('Failed to save file to DB', err);
-      showToast('导入失败，文件可能过大或浏览器存储受限', 'error');
+      showToast(err instanceof Error ? err.message : '上传文献失败', 'error');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleArxivOrUrlImport = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const raw = arxivInput.trim();
+    if (!raw || isImportingUrl) return;
+
+    setIsImportingUrl(true);
+    try {
+      const dto = await importPaperByUrlOrArxiv(raw, selectedTag ? [selectedTag] : []);
+      await saveCachedPaper(mergeDtoIntoCachedPaper(dto));
+      setArxivInput('');
+      showToast(`已导入《${dto.title}》并建立全文目录索引`, 'success');
+      openReader(dto.id);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '导入远程文献失败', 'error');
+    } finally {
+      setIsImportingUrl(false);
     }
   };
 
@@ -155,9 +224,7 @@ export default function Home() {
 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.currentTarget === e.target) {
-      setIsDragging(false);
-    }
+    if (e.currentTarget === e.target) setIsDragging(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -175,24 +242,29 @@ export default function Home() {
     }
   };
 
-  const openHistory = (id: string) => {
-    if (editingCardId === id || confirmDeleteId === id) return;
+  const openPaperCard = (id: string) => {
+    if (editingCardId === id || confirmDeleteId === id || addingTagPaperId === id) return;
     openReader(id);
   };
 
-  const confirmDeleteHistory = async (e: React.MouseEvent, id: string) => {
+  const confirmDeletePaper = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    await deleteHistoryRecord(id);
-    setConfirmDeleteId(null);
-    showToast('已从本机书架移除该文档');
-    loadHistory();
+    try {
+      await deletePaperRemote(id);
+      await deleteCachedPaper(id);
+      setConfirmDeleteId(null);
+      setPapers(prev => prev.filter(p => p.id !== id));
+      showToast('已从云端与本机缓存彻底移除该文献');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '删除文献失败', 'error');
+    }
   };
 
-  const startEditingCard = (e: React.MouseEvent, item: HistoryRecord) => {
+  const startEditingCard = (e: React.MouseEvent, item: PaperDto) => {
     e.stopPropagation();
     setConfirmDeleteId(null);
     setEditingCardId(item.id);
-    setEditingCardName(item.filename.replace(/\.pdf$/i, ''));
+    setEditingCardName(item.title || item.filename.replace(/\.pdf$/i, ''));
   };
 
   const saveCardName = async (e: React.MouseEvent | React.KeyboardEvent, id: string) => {
@@ -201,22 +273,66 @@ export default function Home() {
       setEditingCardId(null);
       return;
     }
-    let newName = editingCardName.trim();
-    if (!newName.toLowerCase().endsWith('.pdf')) {
-      newName += '.pdf';
+    try {
+      const updated = await patchPaperMeta(id, { title: editingCardName.trim() });
+      setPapers(prev => prev.map(p => (p.id === id ? updated : p)));
+      setEditingCardId(null);
+      showToast('文献标题已同步更新', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '更新标题失败', 'error');
     }
-    await updateHistoryFilename(id, newName);
-    setEditingCardId(null);
-    showToast('书名已更新', 'success');
-    loadHistory();
   };
 
-  const unimportedCloudBooks = cloudBooks.filter(
-    cb => !history.some(h => h.fingerprint === cb.bookFingerprint)
-  );
-  const hasAnyBooks = history.length > 0 || unimportedCloudBooks.length > 0;
-  const isApiKeyMissing = !settings.apiKey?.trim();
-  const isSyncConnected = Boolean(settings.syncKey?.trim());
+  const handleChangeStatus = async (
+    e: React.ChangeEvent<HTMLSelectElement>,
+    item: PaperDto
+  ) => {
+    e.stopPropagation();
+    const nextStatus = e.target.value as ReadingStatus;
+    try {
+      const updated = await patchPaperMeta(item.id, { readingStatus: nextStatus });
+      setPapers(prev =>
+        statusFilter !== 'all' && statusFilter !== nextStatus
+          ? prev.filter(p => p.id !== item.id)
+          : prev.map(p => (p.id === item.id ? updated : p))
+      );
+      showToast(`已标记为「${STATUS_LABELS[nextStatus]}」`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '更新状态失败', 'error');
+    }
+  };
+
+  const handleAddTagToPaper = async (paper: PaperDto) => {
+    const tag = newTagDraft.trim();
+    setAddingTagPaperId(null);
+    setNewTagDraft('');
+    if (!tag || paper.tags.includes(tag)) return;
+    try {
+      const updated = await patchPaperMeta(paper.id, { tags: [...paper.tags, tag] });
+      setPapers(prev => prev.map(p => (p.id === paper.id ? updated : p)));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '添加标签失败', 'error');
+    }
+  };
+
+  const handleRemoveTagFromPaper = async (
+    e: React.MouseEvent,
+    paper: PaperDto,
+    tagToRemove: string
+  ) => {
+    e.stopPropagation();
+    try {
+      const updated = await patchPaperMeta(paper.id, {
+        tags: paper.tags.filter(t => t !== tagToRemove),
+      });
+      setPapers(prev => prev.map(p => (p.id === paper.id ? updated : p)));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '移除标签失败', 'error');
+    }
+  };
+
+  const isFiltering = statusFilter !== 'all' || Boolean(selectedTag) || Boolean(debouncedQuery);
+  const showEmptyWelcome = !isLoadingLibrary && papers.length === 0 && !isFiltering;
 
   return (
     <div
@@ -233,44 +349,49 @@ export default function Home() {
         style={{ display: 'none' }}
       />
 
-      {isDragging && hasAnyBooks && (
+      {isDragging && (
         <div className={styles.globalDropOverlay}>
           <div className={styles.globalDropCard}>
             <Upload size={26} />
-            <span>松开鼠标，立即导入并打开 PDF 书籍</span>
+            <span>松开鼠标，立即上传 PDF 至私有云文献库</span>
           </div>
         </div>
       )}
 
-      {/* 书架顶栏 */}
+      {/* 文献库顶栏 */}
       <header className={styles.homeHeader}>
         <div className={styles.brand}>
           <span className={styles.brandMark}>阅译</span>
           <span className={styles.brandDivider}>/</span>
-          <span className={styles.brandSub}>双栏沉浸式外文研读</span>
+          <span className={styles.brandSub}>私有学术文献研读工作台</span>
         </div>
 
         <div className={styles.controls}>
-          <button
-            type="button"
-            className={styles.headerBtn}
-            onClick={() => router.push('/sync')}
-            title={isSyncConnected ? '管理云端同步书架' : '开启跨设备端到端加密同步'}
-          >
-            <Cloud size={14} />
-            <span>{isSyncConnected ? '云同步已连接' : '多端同步'}</span>
-            {isSyncConnected && <span className={styles.onlineDot} />}
-          </button>
+          {userProfile ? (
+            <div
+              className={styles.accountPill}
+              title={`已通过私有访问验证 · 当前默认模型档位: ${
+                settings.modelTier === 'deep'
+                  ? userProfile.models.deep
+                  : userProfile.models.fast
+              }`}
+            >
+              <ShieldCheck size={13} style={{ color: 'var(--accent-emerald)' }} />
+              <span>{userProfile.email}</span>
+              <span className={styles.onlineDot} />
+            </div>
+          ) : profileError ? (
+            <span className={styles.statusInlineError}>{profileError}</span>
+          ) : null}
 
           <button
             type="button"
             className={styles.headerBtn}
-            onClick={() => openSettings('llm')}
-            title="配置翻译模型与 OCR"
+            onClick={() => setIsSettingsOpen(true)}
+            title="切换默认模型档位与 Gemini Live 音色"
           >
             <SettingsIcon size={14} />
-            <span>{isApiKeyMissing ? '配置 API Key' : settings.model || '引擎设置'}</span>
-            {isApiKeyMissing && <span className={styles.unconfiguredDot} />}
+            <span>{settings.modelTier === 'deep' ? '精研 Carbon' : '快读 Helium'}</span>
           </button>
 
           <button
@@ -286,26 +407,40 @@ export default function Home() {
       </header>
 
       <main className={styles.homeMain}>
-        {/* 首次未配置 API Key 时的温和引导条 */}
-        {isApiKeyMissing && (
-          <div className={styles.onboardingBanner}>
-            <div className={styles.onboardingBannerText}>
-              <KeyRound size={15} className={styles.onboardingBannerIcon} />
-              <span>尚未填入大模型 API Key，完成配置后即可开启流式对照精译与跨页伴读。</span>
-            </div>
+        {/* 顶部导入与跨书库检索栏 */}
+        <form className={styles.arxivImportBar} onSubmit={handleArxivOrUrlImport}>
+          <div className={styles.arxivInputWrap}>
+            <Link2 size={14} className={styles.inputPrefixIcon} />
+            <input
+              type="text"
+              value={arxivInput}
+              onChange={e => setArxivInput(e.target.value)}
+              placeholder="粘贴 ArXiv 编号（如 1706.03762）、arxiv.org/abs/... 或论文 PDF 链接一键入库"
+              className={styles.arxivInput}
+              disabled={isImportingUrl}
+            />
+          </div>
+          <button
+            type="submit"
+            className={styles.btnSecondary}
+            disabled={!arxivInput.trim() || isImportingUrl}
+          >
+            <span>{isImportingUrl ? '拉取解析中...' : '链接入库'}</span>
+          </button>
+          {!showEmptyWelcome && (
             <button
               type="button"
-              className={styles.onboardingBannerBtn}
-              onClick={() => openSettings('llm')}
+              className={styles.btn}
+              disabled={isUploading}
+              onClick={() => fileInputRef.current?.click()}
             >
-              <span>立即配置</span>
-              <ArrowRight size={13} />
+              <Upload size={14} />
+              <span>{isUploading ? '上传索引中...' : '上传本地 PDF'}</span>
             </button>
-          </div>
-        )}
+          )}
+        </form>
 
-        {/* 自适应上传区：无书时展示完整欢迎卡片，有书时收拢为克制单行导入条 */}
-        {!hasAnyBooks ? (
+        {showEmptyWelcome ? (
           <div
             className={`${styles.uploadHero} ${isDragging ? styles.uploadHeroActive : ''}`}
             onClick={() => fileInputRef.current?.click()}
@@ -313,9 +448,9 @@ export default function Home() {
             <div className={styles.uploadHeroIcon}>
               <BookOpen size={26} />
             </div>
-            <h2 className={styles.uploadHeroTitle}>导入第一本 PDF 书籍或学术论文</h2>
+            <h2 className={styles.uploadHeroTitle}>导入第一篇学术论文或专著 PDF</h2>
             <p className={styles.uploadHeroDesc}>
-              支持左右双栏原文对照、多页连续上下文伴读解析、书摘归档与扫描版多模态 OCR
+              上传或通过上方 ArXiv 链接导入后，系统自动存入私有 GCS 桶并提取全文目录索引，支持双栏公式精译、ADK 多会话精读、Gemini Live 1 语音看图讨论及多端秒级同步。
             </p>
             <button
               type="button"
@@ -326,227 +461,317 @@ export default function Home() {
               }}
             >
               <Upload size={14} />
-              <span>选择本地 PDF 文件</span>
+              <span>选择本地 PDF 文献</span>
             </button>
-            <span className={styles.uploadHeroFootnote}>亦可直接将 PDF 文件拖拽至此窗口任意位置</span>
+            <span className={styles.uploadHeroFootnote}>
+              亦可直接将 PDF 拖拽至窗口任意位置
+            </span>
           </div>
         ) : (
           <>
-            <div className={styles.shelfHeader}>
-              <div>
-                <h1 className={styles.shelfTitle}>我的书架</h1>
-                <p className={styles.shelfSubtitle}>
-                  共 {history.length} 本本地藏书
-                  {unimportedCloudBooks.length > 0
-                    ? ` · ${unimportedCloudBooks.length} 本云端记录待关联本地文件`
-                    : ''}
-                </p>
+            {/* 筛选与全文搜索工具栏 */}
+            <div className={styles.libraryControlsBar}>
+              <div className={styles.statusFilterTabs} role="tablist">
+                {STATUS_TABS.map(tab => (
+                  <button
+                    key={tab.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === tab.value}
+                    className={`${styles.statusFilterTab} ${
+                      statusFilter === tab.value ? styles.statusFilterTabActive : ''
+                    }`}
+                    onClick={() => setStatusFilter(tab.value)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={14} />
-                <span>导入 PDF</span>
-              </button>
+              <div className={styles.libraryRightFilters}>
+                <div className={styles.librarySearchWrap}>
+                  <Search size={13} className={styles.inputPrefixIcon} />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="检索标题、作者、摘要或文献全文..."
+                    className={styles.librarySearchInput}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      className={styles.clearInputBtn}
+                      onClick={() => setSearchQuery('')}
+                      aria-label="清空搜索"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className={styles.headerIconSquareBtn}
+                  onClick={loadLibrary}
+                  title="刷新云端文献库"
+                  disabled={isLoadingLibrary}
+                >
+                  <RefreshCw size={14} className={isLoadingLibrary ? styles.spinAnim : ''} />
+                </button>
+              </div>
             </div>
 
-            <div className={styles.booksGrid}>
-              {history.map(item => {
-                const translatedCount = Object.keys(item.translations || {}).length;
-                const total = item.totalPages || 0;
-                const currentPage = item.lastReadPage || 1;
-                const readPercent =
-                  total > 0
-                    ? Math.min(100, Math.round((Math.max(currentPage, translatedCount) / total) * 100))
-                    : translatedCount > 0
-                      ? 100
-                      : 0;
-                const clipsLen = activeClips(item.clips).length;
-                const cleanBookTitle = item.filename.replace(/\.pdf$/i, '');
-
-                return (
-                  <div
-                    key={item.id}
-                    className={styles.bookCard}
-                    onClick={() => openHistory(item.id)}
+            {allTags.length > 0 && (
+              <div className={styles.tagFilterRow}>
+                <Tag size={12} style={{ color: 'var(--text-dim)' }} />
+                <button
+                  type="button"
+                  className={`${styles.tagFilterChip} ${
+                    !selectedTag ? styles.tagFilterChipActive : ''
+                  }`}
+                  onClick={() => setSelectedTag('')}
+                >
+                  全部标签
+                </button>
+                {allTags.map(tag => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`${styles.tagFilterChip} ${
+                      selectedTag === tag ? styles.tagFilterChipActive : ''
+                    }`}
+                    onClick={() => setSelectedTag(prev => (prev === tag ? '' : tag))}
                   >
-                    {/* 左侧书脊进度条 */}
-                    <div className={styles.bookSpine} aria-hidden="true">
-                      <div
-                        className={styles.bookSpineFill}
-                        style={{ height: `${Math.max(8, readPercent)}%` }}
-                      />
-                    </div>
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
 
-                    <div className={styles.bookCardMain}>
-                      <div className={styles.bookCardTop}>
-                        {editingCardId === item.id ? (
-                          <div
-                            className={styles.cardRenameBox}
-                            onClick={e => e.stopPropagation()}
-                          >
-                            <input
-                              type="text"
-                              value={editingCardName}
-                              onChange={e => setEditingCardName(e.target.value)}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter') saveCardName(e, item.id);
-                                if (e.key === 'Escape') setEditingCardId(null);
-                              }}
-                              autoFocus
-                              className={styles.cardRenameInput}
-                            />
-                            <button
-                              type="button"
-                              className={styles.iconBtn}
-                              onClick={e => saveCardName(e, item.id)}
-                              title="保存"
-                            >
-                              <Check size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.iconBtn}
-                              onClick={e => {
-                                e.stopPropagation();
-                                setEditingCardId(null);
-                              }}
-                              title="取消"
-                            >
-                              <X size={13} />
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <h3 className={styles.bookTitle} title={item.filename}>
-                              {renderBreakableTitle(cleanBookTitle)}
-                            </h3>
+            {papers.length === 0 ? (
+              <div className={styles.emptyFilterState}>
+                {isLoadingLibrary
+                  ? '正在同步私有云端文献库...'
+                  : '当前筛选或搜索条件下暂无匹配文献'}
+              </div>
+            ) : (
+              <div className={styles.booksGrid}>
+                {papers.map(item => {
+                  const total = item.totalPages || 0;
+                  const currentPage = item.lastReadPage || 1;
+                  const translatedCount = item.translatedPageCount || 0;
+                  const readPercent =
+                    total > 0
+                      ? Math.min(
+                          100,
+                          Math.round((Math.max(currentPage, translatedCount) / total) * 100)
+                        )
+                      : 0;
 
+                  return (
+                    <div
+                      key={item.id}
+                      className={styles.bookCard}
+                      onClick={() => openPaperCard(item.id)}
+                    >
+                      <div className={styles.bookSpine} aria-hidden="true">
+                        <div
+                          className={styles.bookSpineFill}
+                          style={{ height: `${Math.max(8, readPercent)}%` }}
+                        />
+                      </div>
+
+                      <div className={styles.bookCardMain}>
+                        <div className={styles.bookCardTop}>
+                          {editingCardId === item.id ? (
                             <div
-                              className={styles.bookCardActions}
+                              className={styles.cardRenameBox}
                               onClick={e => e.stopPropagation()}
                             >
-                              {confirmDeleteId === item.id ? (
-                                <div className={styles.inlineConfirmGroup}>
-                                  <button
-                                    type="button"
-                                    className={styles.inlineConfirmDanger}
-                                    onClick={e => confirmDeleteHistory(e, item.id)}
-                                  >
-                                    确认移除
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={styles.inlineConfirmCancel}
-                                    onClick={() => setConfirmDeleteId(null)}
-                                  >
-                                    取消
-                                  </button>
-                                </div>
-                              ) : (
+                              <input
+                                type="text"
+                                value={editingCardName}
+                                onChange={e => setEditingCardName(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') saveCardName(e, item.id);
+                                  if (e.key === 'Escape') setEditingCardId(null);
+                                }}
+                                autoFocus
+                                className={styles.cardRenameInput}
+                              />
+                              <button
+                                type="button"
+                                className={styles.iconBtn}
+                                onClick={e => saveCardName(e, item.id)}
+                                title="保存"
+                              >
+                                <Check size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.iconBtn}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setEditingCardId(null);
+                                }}
+                                title="取消"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <h3 className={styles.bookTitle} title={item.title}>
+                                {renderBreakableTitle(item.title)}
+                              </h3>
+
+                              <div
+                                className={styles.bookCardActions}
+                                onClick={e => e.stopPropagation()}
+                              >
+                                {confirmDeleteId === item.id ? (
+                                  <div className={styles.inlineConfirmGroup}>
+                                    <button
+                                      type="button"
+                                      className={styles.inlineConfirmDanger}
+                                      onClick={e => confirmDeletePaper(e, item.id)}
+                                    >
+                                      确认删除
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.inlineConfirmCancel}
+                                      onClick={() => setConfirmDeleteId(null)}
+                                    >
+                                      取消
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={item.readingStatus}
+                                      onChange={e => handleChangeStatus(e, item)}
+                                      className={styles.paperStatusSelect}
+                                      aria-label="切换阅读状态"
+                                    >
+                                      <option value="unread">待读</option>
+                                      <option value="reading">在读</option>
+                                      <option value="archived">已归档</option>
+                                    </select>
+                                    <button
+                                      type="button"
+                                      className={styles.iconBtn}
+                                      onClick={e => startEditingCard(e, item)}
+                                      title="编辑标题"
+                                    >
+                                      <Pencil size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.deleteBtn}
+                                      onClick={() => setConfirmDeleteId(item.id)}
+                                      title="从云端文献库删除"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {item.authors && item.authors.length > 0 && (
+                          <div className={styles.paperAuthorsLine}>
+                            {item.authors.slice(0, 4).join(', ')}
+                            {item.authors.length > 4 ? ' et al.' : ''}
+                          </div>
+                        )}
+
+                        <div
+                          className={styles.paperTagsRow}
+                          onClick={e => e.stopPropagation()}
+                        >
+                          {item.tags.map(tag => (
+                            <span key={tag} className={styles.paperTagChip}>
+                              <span>{tag}</span>
+                              <button
+                                type="button"
+                                className={styles.paperTagRemove}
+                                onClick={e => handleRemoveTagFromPaper(e, item, tag)}
+                                aria-label={`移除标签 ${tag}`}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+
+                          {addingTagPaperId === item.id ? (
+                            <input
+                              type="text"
+                              value={newTagDraft}
+                              onChange={e => setNewTagDraft(e.target.value)}
+                              onBlur={() => handleAddTagToPaper(item)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') handleAddTagToPaper(item);
+                                if (e.key === 'Escape') {
+                                  setAddingTagPaperId(null);
+                                  setNewTagDraft('');
+                                }
+                              }}
+                              placeholder="输入标签回车"
+                              className={styles.newTagInlineInput}
+                              autoFocus
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className={styles.addTagMiniBtn}
+                              onClick={() => {
+                                setAddingTagPaperId(item.id);
+                                setNewTagDraft('');
+                              }}
+                            >
+                              <Plus size={10} />
+                              <span>标签</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className={styles.bookCardBody}>
+                          <ProgressRing percent={readPercent} size={40} strokeWidth={3.2} />
+                          <div className={styles.bookStatsCol}>
+                            <div className={styles.bookMetaLine}>
+                              <span>
+                                读至第 <strong>{currentPage}</strong>
+                                {total > 0 ? ` / ${total}` : ''} 页
+                              </span>
+                              <span className={styles.metaDot}>·</span>
+                              <span>已译 {translatedCount} 页</span>
+                              {item.clipCount > 0 && (
                                 <>
-                                  <button
-                                    type="button"
-                                    className={styles.iconBtn}
-                                    onClick={e => startEditingCard(e, item)}
-                                    title="重命名书籍"
-                                  >
-                                    <Pencil size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={styles.deleteBtn}
-                                    onClick={() => setConfirmDeleteId(item.id)}
-                                    title="从本机移除"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                  <span className={styles.metaDot}>·</span>
+                                  <span>书摘 {item.clipCount}</span>
                                 </>
                               )}
                             </div>
-                          </>
-                        )}
-                      </div>
-
-                      <div className={styles.bookCardBody}>
-                        <ProgressRing percent={readPercent} size={40} strokeWidth={3.2} />
-                        <div className={styles.bookStatsCol}>
-                          <div className={styles.bookMetaLine}>
-                            <span>
-                              读至第 <strong>{currentPage}</strong>
-                              {total > 0 ? ` / ${total}` : ''} 页
-                            </span>
-                            <span className={styles.metaDot}>·</span>
-                            <span>已译 {translatedCount} 页</span>
-                            {clipsLen > 0 && (
-                              <>
-                                <span className={styles.metaDot}>·</span>
-                                <span>书摘 {clipsLen}</span>
-                              </>
-                            )}
-                          </div>
-                          <div className={styles.bookFooterLine}>
-                            最近阅读：{formatTime(item.lastReadTime || item.date)}
+                            <div className={styles.bookFooterLine}>
+                              最近同步：{formatTime(item.lastReadTime || item.updatedAt)}
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-
-              {/* 云端已有记录、待关联本地 PDF 的书籍 */}
-              {unimportedCloudBooks.map(cb => (
-                <div
-                  key={cb.bookFingerprint}
-                  className={`${styles.bookCard} ${styles.bookCardCloud}`}
-                  onClick={() => {
-                    showToast(
-                      `请选择本地对应的《${cb.filename}》，系统将通过指纹自动恢复全部译文与书摘`,
-                      { variant: 'info', durationMs: 4800 }
-                    );
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <div className={styles.bookSpine} aria-hidden="true" />
-                  <div className={styles.bookCardMain}>
-                    <div className={styles.bookCardTop}>
-                      <h3 className={styles.bookTitle} title={cb.filename}>
-                        {renderBreakableTitle(cb.filename.replace(/\.pdf$/i, ''))}
-                      </h3>
-                      <span className={styles.badge}>云端待载入</span>
-                    </div>
-
-                    <div className={styles.bookCardBody}>
-                      <div className={styles.cloudBookIconCircle}>
-                        <DownloadCloud size={18} />
-                      </div>
-                      <div className={styles.bookStatsCol}>
-                        <div className={styles.bookMetaLine}>
-                          <span>点击选择对应本地 PDF 自动合并译文</span>
-                        </div>
-                        <div className={styles.bookFooterLine}>
-                          {cb.totalPages > 0 ? `共 ${cb.totalPages} 页 · ` : ''}
-                          同步于 {formatTime(cb.updatedAt)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
       </main>
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        initialTab={settingsTab}
-        onClose={() => setIsSettingsOpen(false)}
-      />
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
     </div>
   );
 }

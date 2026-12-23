@@ -4,94 +4,184 @@ import { useState, useRef, useEffect, useCallback, useEffectEvent } from 'react'
 import { useRouter } from 'next/navigation';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
-  getHistoryRecord,
-  getPdfData,
-  HistoryRecord,
-  updateHistoryFilename,
-  updateHistoryProgress,
-  updateHistoryRecord,
-  calculatePdfFingerprint,
+  CachedPaperRecord,
+  getCachedPaper,
+  getCachedPdf,
+  saveCachedPaper,
+  saveCachedPdf,
+  updateCachedPaper,
 } from '@/lib/db';
+import {
+  fetchPaperPdfBuffer,
+  mergeDtoIntoCachedPaper,
+  patchPaperMeta,
+  syncPaperRemote,
+} from '@/lib/apiClient';
 
 export interface UsePdfDocumentOptions {
   fileId: string | null;
-  /** 文件名或阅读进度写入本地后回调（用于安排云端同步） */
-  onMetaChanged?: () => void;
 }
 
 export function usePdfDocument(options: UsePdfDocumentOptions) {
-  const { fileId, onMetaChanged } = options;
+  const { fileId } = options;
   const router = useRouter();
 
-  const [dbRecord, setDbRecord] = useState<HistoryRecord | null>(null);
+  const [dbRecord, setDbRecord] = useState<CachedPaperRecord | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(true);
+  const [prevFileId, setPrevFileId] = useState<string | null>(fileId);
+  if (fileId !== prevFileId) {
+    setPrevFileId(fileId);
+    setIsLoadingPdf(true);
+  }
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [pageNumber, setPageNumber] = useState<number>(1);
   const [resumePrompt, setResumePrompt] = useState<{ page: number; totalPages?: number } | null>(null);
 
-  // 标题修改状态
   const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
   const [editTitleValue, setEditTitleValue] = useState<string>('');
 
-  // 视口与布局状态
   const [leftPaneWidth, setLeftPaneWidth] = useState<number>(50);
   const [isImmersive, setIsImmersive] = useState<boolean>(false);
   const [isResizing, setIsResizing] = useState<boolean>(false);
   const [pdfRenderWidth, setPdfRenderWidth] = useState<number>(600);
   const [zoomScale, setZoomScale] = useState<number>(1.0);
 
-  // DOM 容器引用
   const containerRef = useRef<HTMLDivElement>(null);
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const pdfWrapperRef = useRef<HTMLDivElement>(null);
-
-  /** 打开文档后用户是否翻过页；未翻页前不写入进度，避免把已保存的进度覆盖为第 1 页 */
   const hasNavigatedRef = useRef(false);
 
-  const notifyMetaChanged = useEffectEvent(() => onMetaChanged?.());
+  // 从云端增量拉取最新译文、OCR、书摘与进度并合并进本地缓存
+  const refreshFromCloud = useCallback(async (targetId: string, since = 0) => {
+    const syncData = await syncPaperRemote(targetId, since);
+    const localExisting = await getCachedPaper(targetId);
+    const nextTranslations: Record<number, string> = { ...(localExisting?.translations ?? {}) };
+    const nextOcr: Record<number, string> = { ...(localExisting?.ocrPages ?? {}) };
 
-  // 1. 从 IndexedDB 加载文档记录与 PDF 文件，并检测断点续读
+    for (const pg of syncData.pages) {
+      if (pg.translationMarkdown) {
+        nextTranslations[pg.pageNumber] = pg.translationMarkdown;
+      }
+      if (pg.ocrMarkdown) {
+        nextOcr[pg.pageNumber] = pg.ocrMarkdown;
+      }
+    }
+
+    const clipMap = new Map<string, CachedPaperRecord['clips'][number]>();
+    if (since > 0 && localExisting?.clips) {
+      for (const c of localExisting.clips) clipMap.set(c.id, c);
+    }
+    for (const c of syncData.clips) {
+      if (c.deletedAt) {
+        clipMap.delete(c.id);
+      } else {
+        clipMap.set(c.id, c);
+      }
+    }
+    const mergedClips = Array.from(clipMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+
+    const mergedRecord: CachedPaperRecord = {
+      ...mergeDtoIntoCachedPaper(syncData.paper, localExisting),
+      translations: nextTranslations,
+      ocrPages: nextOcr,
+      clips: mergedClips,
+      lastSyncedAt: Math.max(0, syncData.serverTime - 2000),
+    };
+    await saveCachedPaper(mergedRecord);
+    return mergedRecord;
+  }, []);
+
+  // 1. 打开阅读器：优先读取本地缓存 PDF 实现秒开，缺失时从 GCS 下载并写入本地缓存
   useEffect(() => {
     if (!fileId) return;
     let cancelled = false;
     hasNavigatedRef.current = false;
 
     (async () => {
-      const [record, pdfData] = await Promise.all([getHistoryRecord(fileId), getPdfData(fileId)]);
-      if (cancelled) return;
-      if (!record || !pdfData) {
-        router.replace('/');
-        return;
-      }
-      let loaded = record;
-      if (!loaded.fingerprint) {
-        try {
-          const fingerprint = await calculatePdfFingerprint(pdfData);
-          loaded = (await updateHistoryRecord(fileId, r => ({ ...r, fingerprint }))) ?? loaded;
-        } catch (e) {
-          console.error('Calculate fingerprint error', e);
+      let [cachedPaper, cachedPdf] = await Promise.all([
+        getCachedPaper(fileId),
+        getCachedPdf(fileId),
+      ]);
+
+      if (cachedPaper && cachedPdf && !cancelled) {
+        setDbRecord(cachedPaper);
+        setFile(new File([cachedPdf], cachedPaper.filename, { type: 'application/pdf' }));
+        setEditTitleValue(cachedPaper.title || cachedPaper.filename);
+        setNumPages(cachedPaper.totalPages || 0);
+        setIsLoadingPdf(false);
+        if (cachedPaper.lastReadPage && cachedPaper.lastReadPage > 1) {
+          setResumePrompt({ page: cachedPaper.lastReadPage, totalPages: cachedPaper.totalPages });
         }
       }
-      // 记录打开时间（不改变阅读进度）
-      loaded = (await updateHistoryProgress(fileId, { lastReadTime: Date.now() })) ?? loaded;
-      if (cancelled) return;
 
-      setDbRecord(loaded);
-      setFile(new File([pdfData], loaded.filename, { type: 'application/pdf' }));
-      setEditTitleValue(loaded.filename);
-      setPageNumber(1);
-      if (loaded.lastReadPage && loaded.lastReadPage > 1) {
-        setResumePrompt({ page: loaded.lastReadPage, totalPages: loaded.totalPages });
+      // 同步云端最新文献状态
+      try {
+        cachedPaper = await refreshFromCloud(fileId, cachedPaper?.lastSyncedAt ?? 0);
+      } catch (err) {
+        if (!cachedPaper) {
+          console.error('云端文献不存在或无访问权限', err);
+          if (!cancelled) router.replace('/');
+          return;
+        }
       }
-    })().catch(err => console.error('加载文档失败', err));
+
+      if (cancelled || !cachedPaper) return;
+      setDbRecord(cachedPaper);
+      setEditTitleValue(cachedPaper.title || cachedPaper.filename);
+      if (cachedPaper.totalPages) setNumPages(cachedPaper.totalPages);
+
+      if (!cachedPdf) {
+        try {
+          const pdfBuffer = await fetchPaperPdfBuffer(fileId);
+          await saveCachedPdf(fileId, pdfBuffer, cachedPaper.fingerprint);
+          cachedPdf = pdfBuffer;
+        } catch (err) {
+          console.error('下载云端 PDF 失败', err);
+          if (!cancelled) router.replace('/');
+          return;
+        }
+      }
+
+      if (!cancelled && cachedPdf) {
+        setFile(prev => prev ?? new File([cachedPdf!], cachedPaper!.filename, { type: 'application/pdf' }));
+        setIsLoadingPdf(false);
+        if (cachedPaper.lastReadPage && cachedPaper.lastReadPage > 1) {
+          setResumePrompt(prev => prev ?? { page: cachedPaper!.lastReadPage, totalPages: cachedPaper!.totalPages });
+        }
+      }
+    })().catch(err => {
+      console.error('加载文献失败', err);
+      if (!cancelled) setIsLoadingPdf(false);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [fileId, router]);
+  }, [fileId, router, refreshFromCloud]);
 
-  // 2. 用户翻页后持久化阅读进度
+  // 页面切回前台时自动增量同步其他设备的新进度、译文与书摘
+  const triggerVisibilitySync = useEffectEvent(() => {
+    if (!fileId || !dbRecord) return;
+    refreshFromCloud(fileId, dbRecord.lastSyncedAt ?? 0)
+      .then(updated => {
+        setDbRecord(prev => (prev && prev.id === updated.id ? updated : prev));
+      })
+      .catch(err => console.warn('增量同步失败', err));
+  });
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        triggerVisibilitySync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
+  // 2. 翻页后持久化阅读进度至本地缓存与云端 Firestore
   useEffect(() => {
     if (!fileId || pageNumber < 1) return;
     if (!hasNavigatedRef.current) {
@@ -100,18 +190,28 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     }
     const timer = setTimeout(() => {
       const now = Date.now();
-      updateHistoryProgress(fileId, { lastReadPage: pageNumber, lastReadTime: now })
-        .then(updated => {
-          if (!updated) return;
+      updateCachedPaper(fileId, cur => ({
+        ...cur,
+        lastReadPage: pageNumber,
+        lastReadTime: now,
+      })).catch(console.error);
+
+      patchPaperMeta(fileId, { lastReadPage: pageNumber })
+        .then(dto => {
           setDbRecord(prev =>
-            prev && prev.id === updated.id
-              ? { ...prev, lastReadPage: updated.lastReadPage, lastReadTime: updated.lastReadTime, metaUpdatedAt: updated.metaUpdatedAt }
+            prev && prev.id === dto.id
+              ? {
+                  ...prev,
+                  lastReadPage: dto.lastReadPage,
+                  lastReadTime: dto.lastReadTime,
+                  readingStatus: dto.readingStatus,
+                  updatedAt: dto.updatedAt,
+                }
               : prev
           );
-          notifyMetaChanged();
         })
-        .catch(console.error);
-    }, 300);
+        .catch(err => console.warn('同步阅读进度失败', err));
+    }, 350);
     return () => clearTimeout(timer);
   }, [fileId, pageNumber]);
 
@@ -130,18 +230,13 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     return () => observer.disconnect();
   }, [leftPaneWidth, isImmersive]);
 
-  // 4. 文档加载完成：记录总页数
   const onDocumentLoadSuccess = (pdf: PDFDocumentProxy) => {
     setPdfDocument(pdf);
     const pages = pdf.numPages || 0;
     setNumPages(pages);
     setDbRecord(prev => (prev ? { ...prev, totalPages: pages } : prev));
-    if (fileId) {
-      updateHistoryProgress(fileId, { totalPages: pages }).catch(console.error);
-    }
   };
 
-  // 5. 分页导航与边界约束
   const changePage = useCallback(
     (offset: number) => {
       hasNavigatedRef.current = true;
@@ -158,35 +253,28 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     [numPages]
   );
 
-  // 6. 键盘翻页快捷键
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
-
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === '[') {
         changePage(-1);
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ']') {
         changePage(1);
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [changePage]);
 
-  // 7. 分栏拖拽改变宽度
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizing || !containerRef.current) return;
-
       const containerRect = containerRef.current.getBoundingClientRect();
       const newLeftWidth = ((e.clientX - containerRect.left) / containerRect.width) * 100;
-
       if (newLeftWidth > 20 && newLeftWidth < 80) {
         setLeftPaneWidth(newLeftWidth);
       }
     };
-
     const handleMouseUp = () => setIsResizing(false);
 
     if (isResizing) {
@@ -196,33 +284,32 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     } else {
       document.body.style.userSelect = '';
     }
-
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
   }, [isResizing]);
 
-  // 8. 保存修改后的文件名
   const handleSaveTitle = async () => {
     if (!editTitleValue.trim() || !fileId || !dbRecord) {
       setIsEditingTitle(false);
       return;
     }
-    let newName = editTitleValue.trim();
-    if (!newName.toLowerCase().endsWith('.pdf')) {
-      newName += '.pdf';
-    }
-    const updated = await updateHistoryFilename(fileId, newName);
-    if (updated) {
-      setDbRecord(prev => (prev ? { ...prev, filename: updated.filename, metaUpdatedAt: updated.metaUpdatedAt } : prev));
-      if (file) setFile(new File([file], newName, { type: 'application/pdf' }));
-      onMetaChanged?.();
+    const cleanTitle = editTitleValue.trim().replace(/\.pdf$/i, '');
+    try {
+      const dto = await patchPaperMeta(fileId, { title: cleanTitle });
+      await updateCachedPaper(fileId, cur => ({
+        ...cur,
+        title: dto.title,
+        updatedAt: dto.updatedAt,
+      }));
+      setDbRecord(prev => (prev ? { ...prev, title: dto.title, updatedAt: dto.updatedAt } : prev));
+    } catch (err) {
+      console.error('重命名文献失败', err);
     }
     setIsEditingTitle(false);
   };
 
-  // 9. 缩放控制
   const zoomIn = () => setZoomScale(s => Math.min(2.0, s + 0.15));
   const zoomOut = () => setZoomScale(s => Math.max(0.6, s - 0.15));
   const resetZoom = () => setZoomScale(1.0);
@@ -232,11 +319,13 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     dbRecord,
     setDbRecord,
     file,
+    isLoadingPdf,
     pdfDocument,
     numPages,
     pageNumber,
     changePage,
     goToPage,
+    refreshFromCloud,
     isEditingTitle,
     setIsEditingTitle,
     editTitleValue,

@@ -1,106 +1,33 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import type { LlmProvider } from '@/lib/llm/protocol';
-
-export interface OcrSettings {
-  enabled: boolean;
-  provider: 'aistudio' | 'custom';
-  model: string;
-  apiToken: string;
-  apiUrl: string;
-}
+import { ModelTier } from '@/lib/db';
+import { fetchCurrentUser, UserProfile } from '@/lib/apiClient';
 
 export interface AppSettings {
-  apiKey: string;
-  baseUrl: string;
-  model: string;
-  provider?: LlmProvider;
-  providerKeys?: Record<string, string>;
+  modelTier: ModelTier;
+  liveVoice: string;
   customPrompt: string;
-  ocr: OcrSettings;
-  syncKey?: string;
-  autoCloudSync?: boolean;
 }
 
 export type ReaderFontFamily = 'serif' | 'sans';
 export type PreloadCountOption = 0 | 1 | 2 | 4;
 
-export const SETTINGS_VERSION = 'v6.0-no-builtin-key';
-
-/** 已吊销的旧内置 Key 前缀，加载本地设置时清除，避免继续使用 */
-const REVOKED_KEY_PREFIXES = ['sk-V9RUJ', 'AQ.Ab8RN6'];
-
-/** 旧版本写入 localStorage 的默认提示词开头，迁移时识别并清空，改用内置提示词 */
-const LEGACY_DEFAULT_PROMPT_PREFIX = 'You are an elite bilingual book editor, master translator, and typography architect.';
-
-function isRevokedKey(key?: string): boolean {
-  return !!key && REVOKED_KEY_PREFIXES.some(prefix => key.startsWith(prefix));
-}
-
-export const DEFAULT_OCR_SETTINGS: OcrSettings = {
-  enabled: true,
-  provider: 'aistudio',
-  model: 'PaddleOCR-VL-1.6',
-  apiToken: '',
-  apiUrl: 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs',
-};
-
-/**
- * apiKey 为空表示使用站点内置额度（由服务端环境变量提供，是否开放取决于部署配置）。
- * customPrompt 为空表示使用内置翻译提示词。
- */
 export const DEFAULT_SETTINGS: AppSettings = {
-  apiKey: '',
-  baseUrl: 'https://apihub.agnes-ai.com/v1',
-  model: 'agnes-3.0-flash',
-  provider: 'openai',
-  providerKeys: {
-    'agnes': '',
-    'minimax': '',
-    'gemini': '',
-    'openai': '',
-  },
-  syncKey: '',
-  autoCloudSync: true,
+  modelTier: 'fast',
+  liveVoice: 'Fola',
   customPrompt: '',
-  ocr: DEFAULT_OCR_SETTINGS,
 };
 
 export const DEFAULT_FONT_SIZE = 16;
 
-/**
- * 读取 localStorage 中的设置并迁移：
- * - 清除已吊销的旧内置 Key；
- * - 旧版本自动写入的默认提示词清空为 ''（用户自己改过的提示词保留）。
- */
-function migrateSettings(parsed: Partial<AppSettings>): AppSettings {
-  const providerKeys: Record<string, string> = {
-    ...DEFAULT_SETTINGS.providerKeys,
-    ...(parsed.providerKeys || {}),
-  };
-  for (const name of Object.keys(providerKeys)) {
-    if (isRevokedKey(providerKeys[name])) providerKeys[name] = '';
-  }
-
-  const apiKey = isRevokedKey(parsed.apiKey) ? '' : parsed.apiKey || '';
-  const customPrompt = parsed.customPrompt?.trim().startsWith(LEGACY_DEFAULT_PROMPT_PREFIX)
-    ? ''
-    : parsed.customPrompt || '';
-
-  return {
-    ...DEFAULT_SETTINGS,
-    ...parsed,
-    apiKey,
-    customPrompt,
-    providerKeys,
-    ocr: { ...DEFAULT_OCR_SETTINGS, ...(parsed.ocr || {}) },
-  };
-}
-
 interface AppContextType {
+  userProfile: UserProfile | null;
+  profileError: string;
+  refreshProfile: () => Promise<void>;
   settings: AppSettings;
   setSettings: (settings: AppSettings) => void;
+  setModelTier: (tier: ModelTier) => void;
   theme: 'dark' | 'light';
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
@@ -119,6 +46,8 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileError, setProfileError] = useState<string>('');
   const [settings, setSettingsState] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [theme, setThemeState] = useState<'dark' | 'light'>('light');
   const [fontSize, setFontSizeState] = useState<number>(DEFAULT_FONT_SIZE);
@@ -128,20 +57,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [autoAppendCompanionPage, setAutoAppendCompanionPageState] = useState<boolean>(true);
   const [isLoaded, setIsLoaded] = useState(false);
 
+  const refreshProfile = async () => {
+    try {
+      const profile = await fetchCurrentUser();
+      setUserProfile(profile);
+      setProfileError('');
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : '无法连接文献后端服务');
+    }
+  };
+
   useEffect(() => {
-    const savedSettings = localStorage.getItem('pdf_translator_settings');
+    const rawSettings = localStorage.getItem('literature_workbench_settings');
     let loaded = DEFAULT_SETTINGS;
-    if (savedSettings) {
+    if (rawSettings) {
       try {
-        loaded = migrateSettings(JSON.parse(savedSettings) as Partial<AppSettings>);
-      } catch (e) {
-        console.error('Failed to parse settings', e);
+        const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
+        loaded = {
+          modelTier: parsed.modelTier === 'deep' ? 'deep' : 'fast',
+          liveVoice: parsed.liveVoice?.trim() || 'Fola',
+          customPrompt: parsed.customPrompt || '',
+        };
+      } catch {
+        loaded = DEFAULT_SETTINGS;
       }
     }
-    localStorage.setItem('pdf_translator_settings', JSON.stringify(loaded));
-    localStorage.setItem('pdf_translator_version', SETTINGS_VERSION);
 
-    // 默认采用暖白纸感浅色主题；若用户曾显式切换过主题则尊重其偏好
     const savedTheme = localStorage.getItem('app_theme');
     const initialTheme: 'light' | 'dark' =
       savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'light';
@@ -149,14 +90,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const savedFontSize = parseFloat(localStorage.getItem('reader_font_size') || '');
     const initialFontSize =
-      !isNaN(savedFontSize) && savedFontSize >= 12 && savedFontSize <= 32 ? savedFontSize : DEFAULT_FONT_SIZE;
+      !isNaN(savedFontSize) && savedFontSize >= 12 && savedFontSize <= 32
+        ? savedFontSize
+        : DEFAULT_FONT_SIZE;
 
     const savedFont = localStorage.getItem('reader_font_family');
-    const initialFont: ReaderFontFamily = savedFont === 'sans' || savedFont === 'serif' ? savedFont : 'serif';
+    const initialFont: ReaderFontFamily =
+      savedFont === 'sans' || savedFont === 'serif' ? savedFont : 'serif';
 
     const savedPreload = Number(localStorage.getItem('reader_preload_count'));
     const initialPreload: PreloadCountOption =
-      savedPreload === 0 || savedPreload === 1 || savedPreload === 2 || savedPreload === 4 ? savedPreload : 2;
+      savedPreload === 0 || savedPreload === 1 || savedPreload === 2 || savedPreload === 4
+        ? savedPreload
+        : 2;
 
     const savedDim = localStorage.getItem('reader_dim_pdf_dark');
     const initialDim = savedDim === null ? true : savedDim === 'true';
@@ -164,7 +110,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const savedAutoAppend = localStorage.getItem('reader_auto_append_companion');
     const initialAutoAppend = savedAutoAppend === null ? true : savedAutoAppend === 'true';
 
-    // 从 localStorage 读取客户端持久化状态只能在挂载后进行，以避免水合不一致
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSettingsState(loaded);
     setThemeState(initialTheme);
@@ -174,11 +119,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setDimPdfInDarkState(initialDim);
     setAutoAppendCompanionPageState(initialAutoAppend);
     setIsLoaded(true);
+
+    refreshProfile();
   }, []);
 
   const setSettings = (newSettings: AppSettings) => {
     setSettingsState(newSettings);
-    localStorage.setItem('pdf_translator_settings', JSON.stringify(newSettings));
+    localStorage.setItem('literature_workbench_settings', JSON.stringify(newSettings));
+  };
+
+  const setModelTier = (tier: ModelTier) => {
+    setSettings({ ...settings, modelTier: tier });
   };
 
   const setTheme = (newTheme: 'dark' | 'light') => {
@@ -220,13 +171,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('reader_auto_append_companion', String(auto));
   };
 
-  if (!isLoaded) return null; // Prevent hydration mismatch
+  if (!isLoaded) return null;
 
   return (
     <AppContext.Provider
       value={{
+        userProfile,
+        profileError,
+        refreshProfile,
         settings,
         setSettings,
+        setModelTier,
         theme,
         setTheme,
         toggleTheme,

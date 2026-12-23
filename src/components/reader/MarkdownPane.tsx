@@ -3,15 +3,20 @@
 import React, { useMemo, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import styles from '@/app/page.module.css';
 import { ClipItem } from '@/lib/db';
 import { ReaderFontFamily } from '@/context/AppContext';
 import { ScanText, Sparkles, RefreshCw, Settings, AlertCircle } from 'lucide-react';
 import { isValidClippedText } from '@/hooks/useTextSelection';
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
 
-type MdProps<T extends keyof React.JSX.IntrinsicElements> = React.ComponentPropsWithoutRef<T> & { node?: unknown };
+type MdProps<T extends keyof React.JSX.IntrinsicElements> = React.ComponentPropsWithoutRef<T> & {
+  node?: unknown;
+};
 type HighlightTag = 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'li' | 'blockquote';
 
 interface BlockContentRendererProps {
@@ -20,15 +25,24 @@ interface BlockContentRendererProps {
   onClippedSpanClick?: (e: React.MouseEvent, clip: ClipItem) => void;
 }
 
-function extractPlainText(node: React.ReactNode): string {
+function isKatexElement(node: React.ReactNode): boolean {
+  if (!React.isValidElement<{ className?: string }>(node)) return false;
+  const cls = node.props?.className || '';
+  return typeof cls === 'string' && (cls.includes('katex') || cls.includes('math'));
+}
+
+export function extractPlainTextSkippingMath(node: React.ReactNode): string {
   if (typeof node === 'string') return node;
   if (typeof node === 'number') return String(node);
   if (!node) return '';
   if (Array.isArray(node)) {
-    return node.map(extractPlainText).join('');
+    return node.map(extractPlainTextSkippingMath).join('');
+  }
+  if (isKatexElement(node)) {
+    return '';
   }
   if (React.isValidElement<{ children?: React.ReactNode }>(node) && node.props.children) {
-    return extractPlainText(node.props.children);
+    return extractPlainTextSkippingMath(node.props.children);
   }
   return '';
 }
@@ -103,6 +117,11 @@ function wrapNodesWithRanges(
     );
   }
 
+  // 保护 KaTeX 公式节点不被文本切片破坏
+  if (isKatexElement(nodes)) {
+    return nodes;
+  }
+
   if (React.isValidElement<{ children?: React.ReactNode }>(nodes)) {
     const elementProps = nodes.props;
     if (elementProps.children) {
@@ -131,7 +150,7 @@ const BlockContentRenderer = React.memo(
       (children: React.ReactNode) => {
         if (!currentPageClips || currentPageClips.length === 0) return children;
 
-        const fullText = extractPlainText(children);
+        const fullText = extractPlainTextSkippingMath(children);
         if (!fullText || !fullText.trim()) return children;
 
         const ranges: MatchRange[] = [];
@@ -228,7 +247,11 @@ const BlockContentRenderer = React.memo(
     }, [highlightBlockChildren]);
 
     return (
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={customComponents}>
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={customComponents}
+      >
         {text}
       </ReactMarkdown>
     );
@@ -262,7 +285,7 @@ export interface MarkdownPaneProps {
   onRunOcrAndTranslate: () => void;
   onRunOcrOnly: () => void;
   onExecuteTranslateText: (text: string, page: number) => void;
-  onOpenSettings: (tab?: 'llm' | 'ocr' | 'sync') => void;
+  onOpenSettings: () => void;
   onMarkdownSelection: () => void;
   onClippedSpanClick: (e: React.MouseEvent, clip: ClipItem) => void;
 }
@@ -325,12 +348,12 @@ export function MarkdownPane({
         {isTranslating && !displayedText ? (
           <div className={styles.loadingOverlay}>
             <div className={styles.spinner} />
-            <p>{fullTextThinking ? '正在研读原文语境并推敲译文...' : '正在流式生成出版级中文译文...'}</p>
+            <p>{fullTextThinking ? '正在推敲学术语境与公式结构...' : '正在流式生成学术中文译文...'}</p>
           </div>
         ) : isOcrLoading ? (
           <div className={styles.loadingOverlay}>
             <div className={styles.spinner} />
-            <p>正在通过 PaddleOCR 解析扫描版面、公式与表格...</p>
+            <p>正在通过 Gemini 视觉引擎提取双栏版面、数学公式与表格...</p>
           </div>
         ) : error ? (
           <div className={styles.errorCard}>
@@ -344,13 +367,9 @@ export function MarkdownPane({
                 <RefreshCw size={13} />
                 <span>重试本页</span>
               </button>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => onOpenSettings('llm')}
-              >
+              <button type="button" className={styles.btnSecondary} onClick={onOpenSettings}>
                 <Settings size={13} />
-                <span>检查引擎与 API Key</span>
+                <span>查看模型与额度设置</span>
               </button>
             </div>
           </div>
@@ -359,7 +378,7 @@ export function MarkdownPane({
             <div className={styles.ocrBannerBar}>
               <div className={styles.ocrBannerTitle}>
                 <ScanText size={15} />
-                <span>PaddleOCR 结构化原文 · 第 {pageNumber} 页</span>
+                <span>Gemini 视觉公式还原原文 · 第 {pageNumber} 页</span>
               </div>
               <button
                 type="button"
@@ -367,40 +386,33 @@ export function MarkdownPane({
                 onClick={() => onExecuteTranslateText(ocrText, pageNumber)}
               >
                 <Sparkles size={13} />
-                <span>将此 OCR 原文翻译为中文</span>
+                <span>将此还原原文翻译为中文</span>
               </button>
             </div>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{ocrText}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+              {ocrText}
+            </ReactMarkdown>
           </article>
         ) : isNoTextPage && !displayedText ? (
-          /* 扫描页 / 图片页内联操作卡 */
           <div className={styles.stateCard}>
             <div className={styles.stateCardIcon}>
               <ScanText size={20} />
             </div>
             <h3 className={styles.stateCardTitle}>第 {pageNumber} 页未检测到内嵌文字层</h3>
             <p className={styles.stateCardDesc}>
-              此页可能为扫描书页、插图或纯排版扉页。您可使用多模态 OCR 提取结构化版面并直接翻译为中文。
+              此页可能为扫描论文、公式密集页或全幅架构图。可使用服务端 Gemini 视觉引擎直接还原 Markdown + LaTeX 并翻译。
             </p>
             <div className={styles.stateCardActions}>
               <button type="button" className={styles.btn} onClick={onRunOcrAndTranslate}>
                 <ScanText size={14} />
-                <span>OCR 识别并翻译为中文</span>
+                <span>视觉公式 OCR 并翻译</span>
               </button>
               <button type="button" className={styles.btnSecondary} onClick={onRunOcrOnly}>
-                <span>仅提取原文 Markdown</span>
+                <span>仅还原 LaTeX 原文</span>
               </button>
             </div>
-            <button
-              type="button"
-              className={styles.stateCardSubtleLink}
-              onClick={() => onOpenSettings('ocr')}
-            >
-              配置百度飞桨 OCR Token →
-            </button>
           </div>
         ) : !displayedText ? (
-          /* 手动模式或尚未翻译页内联操作卡 */
           <div className={styles.stateCard}>
             <div className={styles.stateCardIcon}>
               <Sparkles size={20} />
@@ -408,8 +420,8 @@ export function MarkdownPane({
             <h3 className={styles.stateCardTitle}>第 {pageNumber} 页尚未生成译文</h3>
             <p className={styles.stateCardDesc}>
               {autoTranslate
-                ? '点击下方按钮立即请求本页精译。'
-                : '当前处于手动翻译模式，您可按需翻译本页，或开启翻页自动连译。'}
+                ? '点击下方按钮立即请求本页学术精译（自动保留 LaTeX 公式与引文编号）。'
+                : '当前处于手动翻译模式，可按需翻译本页，或开启翻页自动连译。'}
             </p>
             <div className={styles.stateCardActions}>
               <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
@@ -431,7 +443,7 @@ export function MarkdownPane({
               className={styles.stateCardSubtleLink}
               onClick={onRunOcrAndTranslate}
             >
-              若原文乱码或为扫描版，改用 OCR 识别并翻译 →
+              若公式提取残缺或为扫描版，改用 Gemini 视觉公式 OCR 并翻译
             </button>
           </div>
         ) : (

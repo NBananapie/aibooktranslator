@@ -1,11 +1,24 @@
 import type { NextConfig } from "next";
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
-const nextConfig: NextConfig = {
-  /* config options here */
-};
+const isStaticExport = process.env.NEXT_STATIC_EXPORT === "1";
+const backendOrigin = process.env.BACKEND_ORIGIN || "http://127.0.0.1:8000";
+
+const nextConfig: NextConfig = isStaticExport
+  ? {
+      output: "export",
+      trailingSlash: true,
+      images: { unoptimized: true },
+    }
+  : {
+      trailingSlash: true,
+      async rewrites() {
+        return [
+          {
+            source: "/api/:path*",
+            destination: `${backendOrigin}/api/:path*`,
+          },
+        ];
+      },
+    };
 
 export default nextConfig;
-
-// 让 next dev 也能访问 wrangler.jsonc 中声明的绑定（D1、限流等，本地为模拟实现）
-initOpenNextCloudflareForDev();

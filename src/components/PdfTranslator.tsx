@@ -6,16 +6,21 @@ import styles from '@/app/page.module.css';
 import { useAppContext } from '@/context/AppContext';
 import { useToast } from '@/components/Toast';
 import { useRouter } from 'next/navigation';
-import { ClipItem, activeClips } from '@/lib/db';
+import { ClipItem, activeClips, updateCachedPaper } from '@/lib/db';
 import { isLookaheadWindowCached } from '@/lib/pageRanges';
 import { exportTranslationsAsMarkdown } from '@/services/exportService';
-import { capturePageCanvasAsBase64, requestPaddleOcr } from '@/services/ocrService';
-import { schedulePush, syncBook } from '@/services/cloudSyncService';
+import {
+  capturePageCanvasAsBase64,
+  capturePageCanvasAsCompactJpeg,
+} from '@/services/ocrService';
+import { runVisionOcrOnPage, UiAction } from '@/lib/apiClient';
 import { usePdfDocument } from '@/hooks/usePdfDocument';
 import { useTranslator } from '@/hooks/useTranslator';
 import { useBilingualSync } from '@/hooks/useBilingualSync';
 import { useClipsManager } from '@/hooks/useClipsManager';
 import { useTextSelection } from '@/hooks/useTextSelection';
+import { useAdkAssistant } from '@/hooks/useAdkAssistant';
+import { useLiveCompanion } from '@/hooks/useLiveCompanion';
 import { ReaderHeader } from './reader/ReaderHeader';
 import { PdfPane } from './reader/PdfPane';
 import { MarkdownPane } from './reader/MarkdownPane';
@@ -28,6 +33,7 @@ import { BookOpen, ArrowRight, X } from 'lucide-react';
 export default function PdfTranslator({ fileId }: { fileId: string }) {
   const {
     settings,
+    setModelTier,
     theme,
     toggleTheme,
     fontSize,
@@ -45,25 +51,14 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
   const router = useRouter();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'llm' | 'ocr' | 'sync'>('llm');
   const [activeCompanionTab, setActiveCompanionTab] = useState<'explain' | 'clips'>('explain');
 
-  const openSettings = useCallback((tab: 'llm' | 'ocr' | 'sync' = 'llm') => {
-    setSettingsInitialTab(tab);
-    setIsSettingsOpen(true);
-  }, []);
-
-  const syncEnabled = !!settings.syncKey?.trim() && settings.autoCloudSync !== false;
-
-  const requestPush = useCallback(() => {
-    if (syncEnabled && settings.syncKey) schedulePush(fileId, settings.syncKey);
-  }, [syncEnabled, settings.syncKey, fileId]);
-
-  // 1. PDF 视口与文档状态
+  // 1. PDF 视口与云端同步状态
   const {
     dbRecord,
     setDbRecord,
     file,
+    isLoadingPdf,
     numPages,
     pageNumber,
     goToPage,
@@ -90,44 +85,15 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     pdfDocument,
     resumePrompt,
     setResumePrompt,
-  } = usePdfDocument({ fileId, onMetaChanged: requestPush });
+  } = usePdfDocument({ fileId });
 
-  // 断点续读提示横幅在 15 秒后自动淡出
   React.useEffect(() => {
     if (!resumePrompt) return;
-    const timer = setTimeout(() => {
-      setResumePrompt(null);
-    }, 15000);
+    const timer = setTimeout(() => setResumePrompt(null), 15000);
     return () => clearTimeout(timer);
   }, [resumePrompt, setResumePrompt]);
 
-  // 打开文档时与云端完整同步一次；页面重新可见时再同步，获取其他设备的修改
-  const fingerprint = dbRecord?.fingerprint;
-  React.useEffect(() => {
-    if (!fingerprint || !syncEnabled || !settings.syncKey) return;
-    const syncKey = settings.syncKey;
-    let cancelled = false;
-    const runSync = () => {
-      syncBook(fileId, syncKey)
-        .then(updated => {
-          if (!cancelled && updated) {
-            setDbRecord(prev => (prev && prev.id === updated.id ? updated : prev));
-          }
-        })
-        .catch(e => console.error('云端同步失败', e));
-    };
-    runSync();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') runSync();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [fingerprint, fileId, syncEnabled, settings.syncKey, setDbRecord]);
-
-  // 2. 原文版面分析、段落悬停与原文高亮
+  // 2. 原文版面分析与高亮定位
   const {
     pdfOriginalView,
     sourceBlocks,
@@ -145,7 +111,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     pdfWrapperRef,
   });
 
-  // 3. 翻译引擎调度与预加载
+  // 3. 学术流式翻译与预加载
   const {
     displayedText,
     isNoTextPage,
@@ -158,9 +124,9 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     isPreTranslating,
     preloadProgress,
     translationCache,
-    extractPagePlainText,
     translateCurrentPage,
     executeTranslateText,
+    persistLocalTranslationCache,
   } = useTranslator({
     file,
     pdfDocument,
@@ -172,82 +138,101 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     preloadCount,
   });
 
-  // 4. OCR 状态与视图切换
-  const [ocrCache, setOcrCache] = useState<Record<number, string>>({});
+  // 4. Gemini 视觉公式 OCR
   const [isOcrLoading, setIsOcrLoading] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'translation' | 'ocr_source'>('translation');
   const [fullWidthReading, setFullWidthReading] = useState<boolean>(false);
+  const ocrCache = useMemo(() => dbRecord?.ocrPages ?? {}, [dbRecord?.ocrPages]);
 
-  const captureCurrentPageImage = useCallback(async (): Promise<string> => {
-    if (!pdfDocument && !file) throw new Error('PDF 尚未加载');
+  const getActivePdfPage = useCallback(async () => {
     let doc = pdfDocument;
     if (!doc && file) {
-      const arrayBuffer = await file.arrayBuffer();
-      doc = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+      doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
     }
-    if (!doc) throw new Error('PDF 尚未加载');
-    const page = await doc.getPage(pageNumber);
-    return capturePageCanvasAsBase64(page, 2.0);
+    if (!doc) throw new Error('PDF 尚未加载完成');
+    return doc.getPage(pageNumber);
   }, [pdfDocument, file, pageNumber]);
+
+  const captureCurrentPageCompactJpeg = useCallback(async (): Promise<string> => {
+    const page = await getActivePdfPage();
+    return capturePageCanvasAsCompactJpeg(page);
+  }, [getActivePdfPage]);
 
   const runOcrOnCurrentPage = useCallback(
     async (autoTranslateAfter = false) => {
-      if ((!file && !pdfDocument) || isOcrLoading) return;
-      const token = settings.ocr?.apiToken?.trim();
-      if (!token) {
-        showToast('请先配置百度飞桨 OCR Access Token', 'warning');
-        openSettings('ocr');
-        return;
-      }
-
+      if (!fileId || isOcrLoading) return;
       setIsOcrLoading(true);
       setError('');
       try {
-        const imageBase64 = await captureCurrentPageImage();
-        const result = await requestPaddleOcr({
+        let imageBase64: string | undefined;
+        try {
+          const page = await getActivePdfPage();
+          imageBase64 = await capturePageCanvasAsBase64(page, 1.8);
+        } catch {
+          imageBase64 = undefined;
+        }
+
+        const pageDto = await runVisionOcrOnPage({
+          paperId: fileId,
+          pageNumber,
           imageBase64,
-          apiToken: token,
-          model: settings.ocr.model || 'PaddleOCR-VL-1.6',
-          apiUrl: settings.ocr.apiUrl,
+          modelTier: settings.modelTier,
+          translateAfter: autoTranslateAfter,
         });
 
-        setOcrCache(prev => ({ ...prev, [pageNumber]: result.markdown }));
+        await updateCachedPaper(fileId, cur => ({
+          ...cur,
+          ocrPages: { ...cur.ocrPages, [pageNumber]: pageDto.ocrMarkdown },
+          translations: pageDto.translationMarkdown
+            ? { ...cur.translations, [pageNumber]: pageDto.translationMarkdown }
+            : cur.translations,
+        }));
 
-        if (autoTranslateAfter) {
+        setDbRecord(prev =>
+          prev
+            ? {
+                ...prev,
+                ocrPages: { ...prev.ocrPages, [pageNumber]: pageDto.ocrMarkdown },
+                translations: pageDto.translationMarkdown
+                  ? { ...prev.translations, [pageNumber]: pageDto.translationMarkdown }
+                  : prev.translations,
+              }
+            : prev
+        );
+
+        if (autoTranslateAfter && pageDto.translationMarkdown) {
+          await persistLocalTranslationCache(pageNumber, pageDto.translationMarkdown);
           setViewMode('translation');
-          await executeTranslateText(result.markdown, pageNumber);
+          showToast('Gemini 视觉公式还原与精译完成', 'success');
         } else {
           setViewMode('ocr_source');
-          showToast('OCR 原文识别完成', 'success');
+          showToast('Gemini 视觉公式原文提取完成', 'success');
         }
       } catch (err) {
-        console.error('OCR Error:', err);
-        setError('OCR 识别失败: ' + (err instanceof Error ? err.message : String(err)));
+        setError('视觉公式 OCR 失败: ' + (err instanceof Error ? err.message : String(err)));
       } finally {
         setIsOcrLoading(false);
       }
     },
     [
-      file,
-      pdfDocument,
+      fileId,
       isOcrLoading,
-      settings.ocr,
-      captureCurrentPageImage,
       setError,
+      getActivePdfPage,
       pageNumber,
-      executeTranslateText,
+      settings.modelTier,
+      setDbRecord,
+      persistLocalTranslationCache,
       showToast,
-      openSettings,
     ]
   );
 
-  // 5. 书摘剪藏管理（复用侧栏打开状态 isClipsDrawerOpen 作为统一侧栏状态）
+  // 5. 书摘与研读批注管理
   const handleClipsChange = useCallback(
     (allClips: ClipItem[]) => {
-      setDbRecord(prev => (prev ? { ...prev, clips: allClips } : prev));
-      requestPush();
+      setDbRecord(prev => (prev ? { ...prev, clips: allClips, clipCount: allClips.length } : prev));
     },
-    [setDbRecord, requestPush]
+    [setDbRecord]
   );
 
   const initialClips = useMemo(() => activeClips(dbRecord?.clips), [dbRecord?.clips]);
@@ -262,15 +247,83 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     handleAbsorb,
     handleFlightComplete,
     addClip,
+    updateClipNote,
+    mergeExternalClip,
     deleteClip: handleDeleteClip,
     copyClip: handleCopyClip,
     copyAllClips: handleCopyAllClips,
     exportClips: handleExportClipsMarkdown,
   } = useClipsManager({
     fileId,
-    file,
+    filename: dbRecord?.title || file?.name || 'paper.pdf',
     initialClips,
     onClipsChange: handleClipsChange,
+  });
+
+  // 6. 统一处理 ADK 文本智能体与 Gemini Live 语音智能体下发的阅读器联动指令
+  const handleAgentUiAction = useCallback(
+    (action: UiAction) => {
+      if (action.type === 'navigate_page') {
+        goToPage(action.pageNumber);
+        if (action.highlightText) {
+          highlightTextInPdf(action.highlightText, action.pageNumber);
+        }
+        showToast(`已按助手指引跳转至第 ${action.pageNumber} 页`, 'info');
+      } else if (action.type === 'clip_saved') {
+        mergeExternalClip(action.clip);
+        showToast(`助手已保存书摘批注（P.${action.clip.pageNumber}）`, 'success');
+      }
+    },
+    [goToPage, highlightTextInPdf, mergeExternalClip, showToast]
+  );
+
+  // 7. ADK 多会话文献研读智能体
+  const {
+    sessions,
+    activeSessionId,
+    messages,
+    inputValue,
+    setInputValue,
+    isStreaming,
+    runningTools,
+    selectSession,
+    startNewSession,
+    removeSession,
+    sendMessage,
+    reloadSessions,
+  } = useAdkAssistant({
+    paperId: fileId,
+    modelTier: settings.modelTier,
+    onUiAction: handleAgentUiAction,
+  });
+
+  // 8. Gemini Live 1 实时语音视觉伴读
+  const {
+    status: liveStatus,
+    errorMessage: liveError,
+    isMuted: liveMuted,
+    toggleMute: toggleLiveMute,
+    autoSyncPageVision,
+    setAutoSyncPageVision,
+    captions: liveCaptions,
+    activeLiveTool,
+    lastSyncedVisionPage,
+    startLiveSession,
+    stopLiveSession,
+    sendCurrentPageSnapshot,
+  } = useLiveCompanion({
+    paperId: fileId,
+    activeSessionId,
+    voice: settings.liveVoice,
+    pageNumber,
+    capturePageSnapshot: captureCurrentPageCompactJpeg,
+    onSessionBound: sid => {
+      reloadSessions(sid);
+    },
+    onTurnPersisted: sid => {
+      reloadSessions(sid);
+    },
+    onUiAction: handleAgentUiAction,
   });
 
   const activateExplainTab = useCallback(() => {
@@ -278,7 +331,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     setIsCompanionOpen(true);
   }, [setIsCompanionOpen]);
 
-  // 6. 划词选区与跨页伴读解析
+  // 9. 划词选区与多页上下文管理
   const {
     floatingToolbar,
     setFloatingToolbar,
@@ -295,27 +348,44 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     explainTargetText,
     explainTargetPage,
     clearExplainSelection,
-    explainResultText,
-    isExplainLoading,
-    explainHistory,
-    explainFollowUpInput,
-    setExplainFollowUpInput,
     handleOpenExplain,
-    handleSendFollowUp,
   } = useTextSelection({
-    displayedText,
-    settings,
     clips,
     pageNumber,
-    sourceBlocks,
-    translationCache,
-    ocrCache,
-    extractPagePlainText,
     isCompanionOpen,
     activeCompanionTab,
     onActivateExplainTab: activateExplainTab,
     autoAppendCompanionPage,
+    onExplainSelectedQuote: ({ selectedText, selectedPage, contextPages: nextPages }) => {
+      sendMessage({
+        question: '请结合学术语境精准解析这段文字/公式的内涵、推导作用与前置背景。',
+        contextPages: nextPages,
+        selectedText,
+        selectedPage,
+      });
+    },
   });
+
+  const handleSendCompanionQuestion = useCallback(
+    async (overrideQuestion?: string, attachPageImage = false) => {
+      let pageImageBase64: string | undefined;
+      if (attachPageImage) {
+        try {
+          pageImageBase64 = await captureCurrentPageCompactJpeg();
+        } catch (err) {
+          console.warn('获取当前页截图失败', err);
+        }
+      }
+      await sendMessage({
+        question: overrideQuestion,
+        contextPages,
+        selectedText: explainTargetText || undefined,
+        selectedPage: explainTargetText ? explainTargetPage : undefined,
+        pageImageBase64,
+      });
+    },
+    [captureCurrentPageCompactJpeg, sendMessage, contextPages, explainTargetText, explainTargetPage]
+  );
 
   const handleAddClip = async () => {
     if (!floatingToolbar || !floatingToolbar.text) return;
@@ -345,7 +415,6 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
 
     setFloatingToolbar(null);
     window.getSelection()?.removeAllRanges();
-
     await addClip(textToClip, pageNumber, startRect);
   };
 
@@ -377,25 +446,27 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
   );
 
   const downloadMarkdown = () => {
-    if (!file || Object.keys(translationCache).length === 0) return;
-    exportTranslationsAsMarkdown({ filename: file.name, translationCache });
-    showToast('已导出全书已译章节 (.md)', 'success');
+    if (Object.keys(translationCache).length === 0) return;
+    exportTranslationsAsMarkdown({
+      filename: dbRecord?.title || file?.name || 'paper.pdf',
+      translationCache,
+    });
+    showToast('已导出全篇已译章节 (.md)', 'success');
   };
 
   const cachedPagesCount = Object.keys(translationCache).length;
   const isLookaheadCached =
-    autoTranslate &&
-    isLookaheadWindowCached(pageNumber, numPages, preloadCount, translationCache);
+    autoTranslate && isLookaheadWindowCached(pageNumber, numPages, preloadCount, translationCache);
 
   return (
     <div className={styles.readerShell}>
-      {/* 统一 48px 顶栏 */}
       <ReaderHeader
-        fileName={file?.name}
+        title={dbRecord?.title || file?.name}
+        toc={dbRecord?.toc}
         isEditingTitle={isEditingTitle}
         editTitleValue={editTitleValue}
         onStartEditTitle={() => {
-          setEditTitleValue(file?.name || '');
+          setEditTitleValue(dbRecord?.title || file?.name || '');
           setIsEditingTitle(true);
         }}
         onTitleChange={setEditTitleValue}
@@ -409,10 +480,20 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         isImmersive={isImmersive}
         onToggleImmersive={toggleImmersive}
         viewMode={viewMode}
-        hasOcrCache={!!ocrCache[pageNumber]}
+        hasOcrCache={Boolean(ocrCache[pageNumber])}
         onSetViewMode={setViewMode}
+        modelTier={settings.modelTier}
+        onChangeModelTier={tier => {
+          setModelTier(tier);
+          showToast(
+            tier === 'deep'
+              ? '已切换至精研档（gemini-4-carbon）'
+              : '已切换至快读档（gemini-helium）',
+            'info'
+          );
+        }}
         isTranslating={isTranslating}
-        hasCachedTranslation={!!translationCache[pageNumber]}
+        hasCachedTranslation={Boolean(translationCache[pageNumber])}
         cachedPagesCount={cachedPagesCount}
         autoTranslate={autoTranslate}
         onToggleAutoTranslate={() => setAutoTranslate(prev => !prev)}
@@ -437,20 +518,19 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         onToggleTheme={toggleTheme}
         dimPdfInDark={dimPdfInDark}
         onToggleDimPdfInDark={() => setDimPdfInDark(!dimPdfInDark)}
-        onOpenSettings={openSettings}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         isCompanionOpen={isCompanionOpen}
         onToggleCompanion={toggleCompanionDrawer}
         clipsCount={clips.length}
         toggleBtnRef={toggleBtnRef}
       />
 
-      {/* 断点续读轻横幅 */}
       {resumePrompt && (
         <div className={styles.resumeBanner}>
           <div className={styles.resumeBannerText}>
             <BookOpen size={14} className={styles.resumeBannerIcon} />
             <span>
-              上次读至第 <strong>{resumePrompt.page}</strong> 页
+              云端同步进度：上次读至第 <strong>{resumePrompt.page}</strong> 页
               {resumePrompt.totalPages ? `（共 ${resumePrompt.totalPages} 页）` : ''}
             </span>
           </div>
@@ -470,7 +550,6 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
               type="button"
               className={styles.resumeDismissBtn}
               onClick={() => setResumePrompt(null)}
-              title="留在第 1 页"
             >
               <X size={13} />
             </button>
@@ -479,7 +558,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
       )}
 
       <ReaderOverlays
-        isLoadingFile={!file}
+        isLoadingFile={isLoadingPdf || !file}
         flightPayload={flightPayload}
         onAbsorb={handleAbsorb}
         onFlightComplete={handleFlightComplete}
@@ -499,7 +578,6 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         }}
       />
 
-      {/* 主阅读工作区：左侧对照分栏区 + 右侧非遮挡伴读/书摘侧栏 */}
       <div className={styles.readerWorkspace}>
         <div className={styles.panesSplitArea} ref={containerRef}>
           <PdfPane
@@ -559,7 +637,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             onRunOcrAndTranslate={() => runOcrOnCurrentPage(true)}
             onRunOcrOnly={() => runOcrOnCurrentPage(false)}
             onExecuteTranslateText={executeTranslateText}
-            onOpenSettings={openSettings}
+            onOpenSettings={() => setIsSettingsOpen(true)}
             onMarkdownSelection={handleMarkdownSelection}
             onClippedSpanClick={handleClippedSpanClick}
           />
@@ -586,17 +664,39 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           explainTargetText={explainTargetText}
           explainTargetPage={explainTargetPage}
           onClearExplainSelection={clearExplainSelection}
-          explainResultText={explainResultText}
-          isExplainLoading={isExplainLoading}
-          explainHistory={explainHistory}
-          explainFollowUpInput={explainFollowUpInput}
-          onFollowUpInputChange={setExplainFollowUpInput}
-          onSendQuestion={handleSendFollowUp}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          messages={messages}
+          inputValue={inputValue}
+          isStreaming={isStreaming}
+          runningTools={runningTools}
+          onInputChange={setInputValue}
+          onSelectSession={selectSession}
+          onNewSession={() => {
+            startNewSession().catch(err => showToast(String(err), 'error'));
+          }}
+          onDeleteSession={sid => {
+            removeSession(sid).catch(err => showToast(String(err), 'error'));
+          }}
+          onSendQuestion={handleSendCompanionQuestion}
+          liveStatus={liveStatus}
+          liveError={liveError}
+          liveMuted={liveMuted}
+          onToggleLiveMute={toggleLiveMute}
+          autoSyncPageVision={autoSyncPageVision}
+          onChangeAutoSyncVision={setAutoSyncPageVision}
+          liveCaptions={liveCaptions}
+          activeLiveTool={activeLiveTool}
+          lastSyncedVisionPage={lastSyncedVisionPage}
+          onStartLive={startLiveSession}
+          onStopLive={stopLiveSession}
+          onSendLivePageSnapshot={sendCurrentPageSnapshot}
           clips={clips}
           onJumpToPage={(page, text) => {
             goToPage(page);
-            highlightTextInPdf(text, page);
+            if (text) highlightTextInPdf(text, page);
           }}
+          onUpdateClipNote={updateClipNote}
           onCopyClip={handleCopyClip}
           onDeleteClip={handleDeleteClip}
           onCopyAllClips={handleCopyAllClips}
@@ -604,11 +704,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         />
       </div>
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        initialTab={settingsInitialTab}
-        onClose={() => setIsSettingsOpen(false)}
-      />
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
     </div>
   );
 }

@@ -1,12 +1,20 @@
-name: CI
+name: CI/CD
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  check:
+  frontend-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,9 +23,135 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run build:static
+        env:
+          NEXT_STATIC_EXPORT: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-      - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: '1'
+
+  backend-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --dev
+      - run: uv run ruff check .
+      - run: uv run mypy app
+      - run: uv run pytest -q
+
+  docker-build-check:
+    if: github.event_name == 'pull_request'
+    needs: [frontend-check, backend-check]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-production:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [frontend-check, backend-check]
+    runs-on: ubuntu-latest
+    env:
+      GAR_IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/bookreader/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check GCP deployment configuration
+        id: check_cfg
+        run: |
+          if [ -z "${{ vars.GCP_PROJECT_ID }}" ] || [ -z "${{ vars.GCP_WIF_PROVIDER }}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::尚未配置 GCP_PROJECT_ID / GCP_WIF_PROVIDER Repository Variables，跳过自动部署阶段（请先运行 scripts/bootstrap-gcp.ps1 初始化）。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: auth
+        if: steps.check_cfg.outputs.configured == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - if: steps.check_cfg.outputs.configured == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - if: steps.check_cfg.outputs.configured == 'true'
+        run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
+
+      - if: steps.check_cfg.outputs.configured == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - if: steps.check_cfg.outputs.configured == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.GAR_IMAGE }}:${{ github.sha }}
+            ${{ env.GAR_IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - id: deploy
+        if: steps.check_cfg.outputs.configured == 'true'
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: bookreader
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ env.GAR_IMAGE }}:${{ github.sha }}
+          flags: >-
+            --allow-unauthenticated
+            --service-account=${{ vars.GCP_RUNNER_SA }}
+            --min-instances=0
+            --max-instances=3
+            --cpu=1
+            --memory=1Gi
+            --timeout=3600
+            --session-affinity
+            --cpu-boost
+          env_vars: |
+            ENV=production
+            STORAGE_BACKEND=gcp
+            GCP_PROJECT_ID=${{ vars.GCP_PROJECT_ID }}
+            GCP_LOCATION=${{ vars.GCP_LOCATION || 'global' }}
+            GCP_LIVE_LOCATION=${{ vars.GCP_LIVE_LOCATION || 'us-central1' }}
+            GCS_BUCKET_NAME=${{ vars.GCS_BUCKET_NAME }}
+            CF_ACCESS_TEAM_DOMAIN=${{ vars.CF_ACCESS_TEAM_DOMAIN }}
+            CF_ACCESS_AUD=${{ vars.CF_ACCESS_AUD }}
+            ALLOWED_USER_EMAILS=${{ vars.ALLOWED_USER_EMAILS }}
+            GOOGLE_GENAI_USE_ENTERPRISE=${{ vars.GOOGLE_GENAI_USE_ENTERPRISE || 'FALSE' }}
+            GEMINI_FAST_MODEL=${{ vars.GEMINI_FAST_MODEL || 'gemini-helium' }}
+            GEMINI_DEEP_MODEL=${{ vars.GEMINI_DEEP_MODEL || 'gemini-4-carbon' }}
+            GEMINI_LIVE_MODEL=${{ vars.GEMINI_LIVE_MODEL || 'gemini-live-1' }}
+          secrets: |
+            GEMINI_API_KEY=GEMINI_API_KEY:latest
+
+      - name: Post-deploy smoke & auth gate verification
+        if: steps.check_cfg.outputs.configured == 'true'
+        run: |
+          SERVICE_URL="${{ steps.deploy.outputs.url }}"
+          curl --fail --silent --show-error "${SERVICE_URL}/api/health"
+          ROOT_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${SERVICE_URL}/")
+          if [ "${ROOT_CODE}" != "401" ] && [ "${ROOT_CODE}" != "403" ]; then
+            echo "Expected 401/403 on static root without Cloudflare Access JWT, got ${ROOT_CODE}"
+            exit 1
+          fi
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${SERVICE_URL}/api/papers")
+          if [ "${HTTP_CODE}" != "401" ] && [ "${HTTP_CODE}" != "403" ]; then
+            echo "Expected 401/403 without Cloudflare Access JWT, got ${HTTP_CODE}"
+            exit 1
+          fi

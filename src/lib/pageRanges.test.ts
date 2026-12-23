@@ -1,3 +1,4 @@
+import React from 'react';
 import { describe, expect, it } from 'vitest';
 import {
   formatPageRanges,
@@ -5,7 +6,8 @@ import {
   isLookaheadWindowCached,
   parsePageRangeInput,
 } from './pageRanges';
-import { buildExplainUserPrompt } from './llm/prompts';
+import { buildLiveWebSocketUrl, mergeDtoIntoCachedPaper, parseSseLines } from './apiClient';
+import { extractPlainTextSkippingMath } from '@/components/reader/MarkdownPane';
 
 describe('formatPageRanges', () => {
   it('returns fallback page when input is empty', () => {
@@ -38,30 +40,6 @@ describe('parsePageRangeInput', () => {
   });
 });
 
-describe('buildExplainUserPrompt', () => {
-  it('builds selection-focused prompt when selectedText is provided without question', () => {
-    const prompt = buildExplainUserPrompt({
-      selectedText: 'gradient descent',
-      contextText: '=== 第 12 页 ===\nOptimization methods...',
-    });
-    expect(prompt).toContain('gradient descent');
-    expect(prompt).toContain('=== 第 12 页 ===');
-    expect(prompt).toContain('语境释义');
-  });
-
-  it('builds general multi-page Q&A prompt when selectedText is empty and question is provided', () => {
-    const prompt = buildExplainUserPrompt({
-      selectedText: '   ',
-      contextText: '=== 第 41 页 ===\nA\n\n=== 第 42 页 ===\nB',
-      question: '这两页的论证如何递进？',
-    });
-    expect(prompt).toContain('这两页的论证如何递进？');
-    expect(prompt).not.toContain('关联划词选段');
-    expect(prompt).toContain('=== 第 41 页 ===');
-    expect(prompt).toContain('=== 第 42 页 ===');
-  });
-});
-
 describe('getLookaheadPagesToPreload & isLookaheadWindowCached', () => {
   it('limits preload candidates strictly to the lookahead window without scanning past cached pages', () => {
     const cache = { 85: '已译85', 86: '已译86' };
@@ -81,5 +59,58 @@ describe('getLookaheadPagesToPreload & isLookaheadWindowCached', () => {
     expect(isLookaheadWindowCached(9, 10, 2, cache)).toBe(true);
     expect(isLookaheadWindowCached(10, 10, 2, cache)).toBe(false);
     expect(isLookaheadWindowCached(5, 10, 0, cache)).toBe(false);
+  });
+});
+
+describe('ADK SSE parser & KaTeX math AST guard', () => {
+  it('parses chunked SSE frames and preserves incomplete trailing line', () => {
+    const events: Record<string, unknown>[] = [];
+    const rem1 = parseSseLines(
+      'data: {"type":"tool_call","name":"search_paper_pages"}\n\ndata: {"type":"text_del',
+      ev => events.push(ev)
+    );
+    expect(events).toEqual([{ type: 'tool_call', name: 'search_paper_pages' }]);
+    expect(rem1).toBe('data: {"type":"text_del');
+
+    const rem2 = parseSseLines(`${rem1}ta","delta":"核心推导 [P.4]"}\n\n`, ev => events.push(ev));
+    expect(rem2).toBe('');
+    expect(events).toHaveLength(2);
+    expect(events[1]).toEqual({ type: 'text_delta', delta: '核心推导 [P.4]' });
+  });
+
+  it('skips KaTeX subtree when extracting plain text for clip highlighting', () => {
+    const tree = [
+      '损失函数定义为 ',
+      React.createElement('span', { className: 'katex' }, 'L(\\theta) = \\sum x_i'),
+      '，其中参数收敛。',
+    ];
+    expect(extractPlainTextSkippingMath(tree)).toBe('损失函数定义为 ，其中参数收敛。');
+  });
+
+  it('merges DTO into cached record and builds live ws url cleanly', () => {
+    const merged = mergeDtoIntoCachedPaper({
+      id: 'p1',
+      fingerprint: 'fp1',
+      title: 'Attention Is All You Need',
+      filename: 'attention.pdf',
+      authors: ['Ashish Vaswani'],
+      abstract: 'Transformer architecture',
+      sourceUrl: 'https://arxiv.org/abs/1706.03762',
+      tags: ['arXiv', 'cs.CL'],
+      readingStatus: 'reading',
+      totalPages: 15,
+      lastReadPage: 4,
+      lastReadTime: 100,
+      toc: [],
+      glossary: {},
+      translatedPageCount: 2,
+      clipCount: 1,
+      createdAt: 90,
+      updatedAt: 100,
+    });
+    expect(merged.translations).toEqual({});
+    expect(buildLiveWebSocketUrl({ paperId: 'p1', sessionId: 's1', voice: 'Fola' })).toContain(
+      'paperId=p1&sessionId=s1&voice=Fola'
+    );
   });
 });
