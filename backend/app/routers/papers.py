@@ -31,7 +31,11 @@ from app.models import (
     ReadingStatus,
     SessionSummary,
 )
-from app.services.pdf_ingest import fetch_paper_from_url_or_arxiv, parse_pdf_bytes
+from app.services.pdf_ingest import (
+    detect_document_category,
+    fetch_paper_from_url_or_arxiv,
+    parse_pdf_bytes,
+)
 from app.storage import get_blob_store, get_repository
 from app.storage.base import BlobStore, LiteratureRepository
 
@@ -114,6 +118,7 @@ async def upload_paper(
         fingerprint=parsed.fingerprint,
         title=parsed.title,
         filename=filename,
+        docCategory=parsed.doc_category,
         authors=parsed.authors,
         tags=tags,
         readingStatus="unread",
@@ -151,11 +156,13 @@ async def import_paper_from_url(
     await blobs.put_pdf(object_path, remote.pdf_bytes)
 
     merged_tags = sorted({*(remote.tags or []), *(t.strip() for t in body.tags if t.strip())})
+    doc_cat = detect_document_category(parsed.pages, remote.source_url)
     paper = PaperRecord(
         id=paper_id,
         fingerprint=parsed.fingerprint,
         title=remote.title or parsed.title,
         filename=remote.filename,
+        docCategory=doc_cat,
         authors=remote.authors or parsed.authors,
         abstract=remote.abstract,
         sourceUrl=remote.source_url,

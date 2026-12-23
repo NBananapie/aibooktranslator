@@ -99,7 +99,7 @@ class LocalLiteratureRepository:
         users = self._data.setdefault("users", {})
         return users.setdefault(
             user_id,
-            {"papers": {}, "pages": {}, "clips": {}, "sessions": {}, "events": {}},
+            {"papers": {}, "pages": {}, "clips": {}, "sessions": {}, "events": {}, "settings": {}},
         )
 
     def _refresh_counts(self, bucket: dict[str, Any], paper_id: str) -> None:
@@ -195,6 +195,8 @@ class LocalLiteratureRepository:
                 raw["title"] = patch.title.strip()
             if patch.filename is not None and patch.filename.strip():
                 raw["filename"] = patch.filename.strip()
+            if patch.docCategory is not None:
+                raw["docCategory"] = patch.docCategory
             if patch.tags is not None:
                 raw["tags"] = sorted({t.strip() for t in patch.tags if t.strip()})
             if patch.readingStatus is not None:
@@ -554,3 +556,14 @@ class LocalLiteratureRepository:
         async with self._lock:
             bucket = self._user_bucket(user_id)
             return [dict(e) for e in bucket["events"].get(session_id, [])]
+
+    async def get_user_settings(self, user_id: str) -> dict[str, Any]:
+        async with self._lock:
+            bucket = self._user_bucket(user_id)
+            return dict(bucket.get("settings") or {})
+
+    async def save_user_settings(self, user_id: str, settings_doc: dict[str, Any]) -> None:
+        async with self._lock:
+            bucket = self._user_bucket(user_id)
+            bucket["settings"] = dict(settings_doc)
+            await self._flush()

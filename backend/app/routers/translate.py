@@ -1,4 +1,4 @@
-"""学术文献单页流式翻译与 Gemini 多模态视觉公式 OCR 路由。"""
+"""单页流式翻译与多模态视觉版面/公式 OCR 路由（支持 GCP / AI Studio / Agnes 与思考深度）。"""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from fastapi.responses import StreamingResponse
 from app.auth import AuthenticatedUser, get_current_user
 from app.config import Settings, get_settings
 from app.models import OcrPageRequest, PageRecord, TranslatePageRequest
+from app.routers.settings import load_user_llm_settings
 from app.services.gemini_service import (
     clean_model_markdown,
     decode_data_url_image,
-    perform_academic_ocr,
-    stream_academic_translation,
+    perform_vision_ocr,
+    resolve_llm_runtime,
+    stream_page_translation,
 )
 from app.services.pdf_ingest import render_pdf_page_png
 from app.storage import get_blob_store, get_repository
@@ -34,7 +36,7 @@ async def translate_paper_page(
 ) -> StreamingResponse:
     paper = await repo.get_paper(user.user_id, paper_id)
     if not paper:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定文献")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定读物")
 
     page_rec = await repo.get_page(user.user_id, paper_id, page_number)
     if not body.force and page_rec and page_rec.translationMarkdown.strip():
@@ -53,7 +55,7 @@ async def translate_paper_page(
     if not source_text:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="本页无可用内嵌文本，请先执行视觉公式 OCR 提取原文",
+            detail="本页无可用文字层，请先执行版面文字识别",
         )
 
     prev_tail = body.previousPageTail.strip()
@@ -62,14 +64,26 @@ async def translate_paper_page(
         if prev_page and prev_page.sourceText:
             prev_tail = prev_page.sourceText[-400:]
 
-    model_id, upstream_gen = await stream_academic_translation(
+    stored_llm = await load_user_llm_settings(repo, user.user_id, settings)
+    runtime = resolve_llm_runtime(
+        settings,
+        stored_llm,
+        provider_override=body.provider,
+        model_override=body.model,
+        thinking_override=body.thinkingLevel,
+        tier_fallback=body.modelTier,
+    )
+    effective_prompt = body.customPrompt.strip() or stored_llm.customPrompt.strip()
+
+    model_id, upstream_gen = await stream_page_translation(
         settings=settings,
+        runtime=runtime,
         source_text=source_text,
+        doc_category=paper.docCategory,
         previous_page_tail=prev_tail,
         target_language=body.targetLanguage,
         glossary=paper.glossary,
-        custom_prompt=body.customPrompt,
-        tier=body.modelTier,
+        custom_prompt=effective_prompt,
     )
 
     async def _persisting_stream() -> AsyncIterator[str]:
@@ -106,7 +120,7 @@ async def ocr_paper_page(
 ) -> PageRecord:
     paper = await repo.get_paper(user.user_id, paper_id)
     if not paper:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定文献")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到指定读物")
 
     if body.imageBase64 and body.imageBase64.strip():
         image_bytes, mime_type = decode_data_url_image(body.imageBase64)
@@ -115,16 +129,26 @@ async def ocr_paper_page(
         if not pdf_bytes:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="云端未找到该文献 PDF 原件，无法在服务端渲染页面图像",
+                detail="云端未找到该读物 PDF 原件",
             )
         image_bytes = await render_pdf_page_png(pdf_bytes, page_number)
         mime_type = "image/png"
 
-    model_id, ocr_markdown = await perform_academic_ocr(
+    stored_llm = await load_user_llm_settings(repo, user.user_id, settings)
+    runtime = resolve_llm_runtime(
+        settings,
+        stored_llm,
+        provider_override=body.provider,
+        model_override=body.model,
+        thinking_override=body.thinkingLevel,
+        tier_fallback=body.modelTier,
+    )
+
+    model_id, ocr_markdown = await perform_vision_ocr(
         settings=settings,
+        runtime=runtime,
         image_bytes=image_bytes,
         mime_type=mime_type,
-        tier=body.modelTier,
     )
     updated_page = await repo.update_page_ocr(
         user.user_id,
@@ -135,11 +159,13 @@ async def ocr_paper_page(
     )
 
     if body.translateAfter:
-        trans_model, stream = await stream_academic_translation(
+        trans_model, stream = await stream_page_translation(
             settings=settings,
+            runtime=runtime,
             source_text=ocr_markdown,
+            doc_category=paper.docCategory,
             glossary=paper.glossary,
-            tier=body.modelTier,
+            custom_prompt=stored_llm.customPrompt,
         )
         pieces = [chunk async for chunk in stream]
         final_md = clean_model_markdown("".join(pieces))

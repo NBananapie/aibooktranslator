@@ -2,8 +2,19 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import styles from '@/app/page.module.css';
-import { PreloadCountOption, ReaderFontFamily } from '@/context/AppContext';
-import { ModelTier, TocItem } from '@/lib/db';
+import {
+  PreloadCountOption,
+  PROVIDER_LABELS,
+  ReaderFontFamily,
+  THINKING_LEVEL_OPTIONS,
+} from '@/context/AppContext';
+import {
+  LlmProviderType,
+  ReaderLayoutMode,
+  ThinkingLevelType,
+  TocItem,
+} from '@/lib/db';
+import { ModelOptionItem, UserLlmSettings, UserLlmSettingsPatch } from '@/lib/apiClient';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -23,7 +34,7 @@ import {
   Settings,
   Eye,
   ListTree,
-  Cpu,
+  Sparkles,
 } from 'lucide-react';
 
 export interface ReaderHeaderProps {
@@ -42,16 +53,22 @@ export interface ReaderHeaderProps {
   onChangePage: (offset: number) => void;
   onSeekPage: (page: number) => void;
 
-  isImmersive: boolean;
-  onToggleImmersive: () => void;
+  layoutMode: ReaderLayoutMode;
+  onChangeLayoutMode: (mode: ReaderLayoutMode) => void;
 
   viewMode: 'translation' | 'ocr_source';
   hasOcrCache: boolean;
   onSetViewMode: (mode: 'translation' | 'ocr_source') => void;
 
-  // Model tier
-  modelTier: ModelTier;
-  onChangeModelTier: (tier: ModelTier) => void;
+  // Quick Model & Thinking Selector
+  llmSettings: UserLlmSettings;
+  activeModelId: string;
+  activeModelShortLabel: string;
+  modelCatalogs: Record<LlmProviderType, ModelOptionItem[]>;
+  catalogLoading: Record<LlmProviderType, boolean>;
+  onRefreshCatalog: (provider: LlmProviderType, force?: boolean) => void;
+  onQuickSaveLlm: (patch: UserLlmSettingsPatch) => void;
+  onOpenSettings: (providerTab?: LlmProviderType) => void;
 
   // Translation & Preload Strategy
   isTranslating: boolean;
@@ -84,7 +101,6 @@ export interface ReaderHeaderProps {
   onToggleTheme: () => void;
   dimPdfInDark: boolean;
   onToggleDimPdfInDark: () => void;
-  onOpenSettings: () => void;
 
   // Companion & Clips Drawer Edge Toggle
   isCompanionOpen: boolean;
@@ -93,7 +109,7 @@ export interface ReaderHeaderProps {
   toggleBtnRef: React.RefObject<HTMLButtonElement | null>;
 }
 
-type ActivePopover = 'toc' | 'strategy' | 'typography' | 'more' | null;
+type ActivePopover = 'toc' | 'model' | 'strategy' | 'typography' | 'more' | null;
 
 const PRELOAD_OPTIONS: { value: PreloadCountOption; label: string }[] = [
   { value: 0, label: '关闭' },
@@ -116,13 +132,19 @@ export function ReaderHeader({
   numPages,
   onChangePage,
   onSeekPage,
-  isImmersive,
-  onToggleImmersive,
+  layoutMode,
+  onChangeLayoutMode,
   viewMode,
   hasOcrCache,
   onSetViewMode,
-  modelTier,
-  onChangeModelTier,
+  llmSettings,
+  activeModelId,
+  activeModelShortLabel,
+  modelCatalogs,
+  catalogLoading,
+  onRefreshCatalog,
+  onQuickSaveLlm,
+  onOpenSettings,
   isTranslating,
   hasCachedTranslation,
   cachedPagesCount,
@@ -149,7 +171,6 @@ export function ReaderHeader({
   onToggleTheme,
   dimPdfInDark,
   onToggleDimPdfInDark,
-  onOpenSettings,
   isCompanionOpen,
   onToggleCompanion,
   clipsCount,
@@ -163,7 +184,8 @@ export function ReaderHeader({
   useEffect(() => {
     if (!openPopover) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target?.closest('[data-popover-root="true"]')) {
         setOpenPopover(null);
       }
     };
@@ -186,54 +208,80 @@ export function ReaderHeader({
     setIsJumpingPage(false);
   };
 
-  const displayTitle = title ? title.replace(/\.pdf$/i, '') : '正在载入文献...';
+  const displayTitle = title ? title.replace(/\.pdf$/i, '') : '正在载入...';
   const progressPercent =
     numPages > 0 ? Math.min(100, Math.max(0, (pageNumber / numPages) * 100)) : 0;
 
   const strategySummary =
     isPreTranslating && preloadProgress
-      ? `预读中 ${preloadProgress.done}/${preloadProgress.total}`
+      ? `预读 ${preloadProgress.done}/${preloadProgress.total}`
       : autoTranslate
         ? preloadCount > 0
           ? isLookaheadCached
-            ? '自动连译 · 已缓存'
-            : `自动连译 +${preloadCount}页`
+            ? '自动连译'
+            : `连译 +${preloadCount}`
           : '自动连译'
         : '手动翻译';
+
+  const currentProvider = llmSettings.provider;
+  const activeCatalog = modelCatalogs[currentProvider] || [];
+
+  const handleQuickProviderClick = (target: LlmProviderType) => {
+    if (target === 'aistudio' && !llmSettings.hasAistudioKey) {
+      setOpenPopover(null);
+      onOpenSettings('aistudio');
+      return;
+    }
+    if (target === 'agnes' && !llmSettings.hasAgnesKey) {
+      setOpenPopover(null);
+      onOpenSettings('agnes');
+      return;
+    }
+    onQuickSaveLlm({ provider: target });
+    if ((modelCatalogs[target] || []).length === 0) {
+      onRefreshCatalog(target, false);
+    }
+  };
+
+  const handleQuickModelPick = (modelId: string) => {
+    if (currentProvider === 'agnes') onQuickSaveLlm({ agnesModel: modelId });
+    else if (currentProvider === 'aistudio') onQuickSaveLlm({ aistudioModel: modelId });
+    else onQuickSaveLlm({ gcpModel: modelId });
+  };
 
   return (
     <header ref={headerRef} className={styles.readerHeader} data-interactive-protected="true">
       <div className={styles.readerProgressHairline} style={{ width: `${progressPercent}%` }} />
 
-      {/* 左侧：返回文献库 + 目录大纲 + 标题重命名 */}
+      {/* 左侧：返回书架 + 目录 + 标题 */}
       <div className={styles.headerLeft}>
         <button
           type="button"
           className={styles.backShelfBtn}
           onClick={onBackHome}
-          data-tooltip="返回文献库"
+          data-tooltip="返回书架"
           data-tooltip-align="start"
         >
           <ArrowLeft size={14} />
-          <span>文献库</span>
+          <span>书架</span>
         </button>
 
         {toc.length > 0 && (
-          <div className={styles.popoverAnchor}>
+          <div className={styles.popoverAnchor} data-popover-root="true">
             <button
               type="button"
               className={`${styles.headerIconBtn} ${
                 openPopover === 'toc' ? styles.headerIconBtnActive : ''
               }`}
               onClick={() => setOpenPopover(prev => (prev === 'toc' ? null : 'toc'))}
-              title="章节目录大纲"
-              aria-label="章节目录大纲"
+              title="目录"
+              aria-label="目录"
             >
               <ListTree size={15} />
             </button>
             {openPopover === 'toc' && (
               <div className={styles.tocPopoverPanel}>
-                <div className={styles.tocPopoverTitle}>文献章节目录</div>
+                <div className={styles.tocPopoverTitle}>目录</div>
                 <div className={styles.tocList}>
                   {toc.map((item, idx) => (
                     <button
@@ -263,6 +311,8 @@ export function ReaderHeader({
         {isEditingTitle ? (
           <div className={styles.titleEditRow}>
             <input
+              name="bookTitle"
+              aria-label="修改书名"
               type="text"
               value={editTitleValue}
               onChange={e => onTitleChange(e.target.value)}
@@ -277,7 +327,7 @@ export function ReaderHeader({
               type="button"
               className={styles.headerIconBtn}
               onClick={onSaveTitle}
-              title="保存标题"
+              aria-label="保存书名"
             >
               <Check size={13} />
             </button>
@@ -285,7 +335,7 @@ export function ReaderHeader({
               type="button"
               className={styles.headerIconBtn}
               onClick={onCancelEditTitle}
-              title="取消"
+              aria-label="取消修改"
             >
               <X size={13} />
             </button>
@@ -295,7 +345,7 @@ export function ReaderHeader({
             type="button"
             className={styles.bookTitleBtn}
             onClick={onStartEditTitle}
-            title={`${displayTitle}（点击修改文献标题）`}
+            title={displayTitle}
           >
             <span className={styles.bookTitleText}>{displayTitle}</span>
             <Pencil size={11} className={styles.bookTitleEditIcon} />
@@ -303,7 +353,7 @@ export function ReaderHeader({
         )}
       </div>
 
-      {/* 中央：页码步进跳转 + 阅读视图切换 */}
+      {/* 中央：页码步进 + [原文 | 双栏 | 译文] 三态视图切换 */}
       <div className={styles.headerCenter}>
         <div className={styles.pageStepper}>
           <button
@@ -318,6 +368,8 @@ export function ReaderHeader({
 
           {isJumpingPage ? (
             <input
+              name="jumpPage"
+              aria-label="输入跳转页码"
               type="text"
               inputMode="numeric"
               value={jumpInputVal}
@@ -338,7 +390,7 @@ export function ReaderHeader({
                 setJumpInputVal(String(pageNumber));
                 setIsJumpingPage(true);
               }}
-              data-tooltip="点击输入页码跳转"
+              data-tooltip="跳转页码"
             >
               <strong>{pageNumber}</strong>
               <span className={styles.pageJumpSlash}>/</span>
@@ -357,33 +409,44 @@ export function ReaderHeader({
           </button>
         </div>
 
-        <div className={styles.segmentedControl} role="tablist" aria-label="阅读布局">
+        <div className={styles.segmentedControl} role="tablist" aria-label="阅读视图">
           <button
             type="button"
             role="tab"
-            aria-selected={!isImmersive}
-            className={`${styles.segmentedItem} ${!isImmersive ? styles.segmentedItemActive : ''}`}
-            onClick={() => {
-              if (isImmersive) onToggleImmersive();
-            }}
+            aria-selected={layoutMode === 'source'}
+            className={`${styles.segmentedItem} ${
+              layoutMode === 'source' ? styles.segmentedItemActive : ''
+            }`}
+            onClick={() => onChangeLayoutMode('source')}
           >
-            双栏对照
+            原文
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={isImmersive}
-            className={`${styles.segmentedItem} ${isImmersive ? styles.segmentedItemActive : ''}`}
-            onClick={() => {
-              if (!isImmersive) onToggleImmersive();
-            }}
+            aria-selected={layoutMode === 'split'}
+            className={`${styles.segmentedItem} ${
+              layoutMode === 'split' ? styles.segmentedItemActive : ''
+            }`}
+            onClick={() => onChangeLayoutMode('split')}
           >
-            沉浸译文
+            双栏
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={layoutMode === 'translation'}
+            className={`${styles.segmentedItem} ${
+              layoutMode === 'translation' ? styles.segmentedItemActive : ''
+            }`}
+            onClick={() => onChangeLayoutMode('translation')}
+          >
+            译文
           </button>
         </div>
 
-        {hasOcrCache && (
-          <div className={styles.segmentedControl} role="tablist" aria-label="右侧内容源">
+        {layoutMode !== 'source' && hasOcrCache && (
+          <div className={styles.segmentedControl} role="tablist" aria-label="右栏内容">
             <button
               type="button"
               role="tab"
@@ -404,221 +467,325 @@ export function ReaderHeader({
               }`}
               onClick={() => onSetViewMode('ocr_source')}
             >
-              LaTeX 原文
+              识别稿
             </button>
           </div>
         )}
       </div>
 
-      {/* 右侧：模型档位 + 翻译策略 + Aa 排版 + 更多菜单 + 右边缘伴读侧栏开关 */}
+      {/* 右侧：模型与思考深度快捷浮层 + 翻译策略 + 排版 + 更多 + 侧栏 */}
       <div className={styles.headerRight}>
-        <button
-          type="button"
-          className={styles.modelTierPill}
-          onClick={() => onChangeModelTier(modelTier === 'fast' ? 'deep' : 'fast')}
-          title="点击切换翻译与研读模型档位（快读 gemini-helium / 精研 gemini-4-carbon）"
-        >
-          <Cpu size={12} />
-          <span>{modelTier === 'deep' ? '精研 Carbon' : '快读 Helium'}</span>
-        </button>
-
-        {/* 1. 翻译与预读策略弹出框 */}
+        {/* 1. 模型与思考深度快捷选择器 */}
         <div className={styles.popoverAnchor}>
           <button
             type="button"
-            className={`${styles.strategyPill} ${
-              openPopover === 'strategy' ? styles.strategyPillOpen : ''
+            className={`${styles.modelTierPill} ${
+              openPopover === 'model' ? styles.strategyPillOpen : ''
             }`}
-            onClick={() => setOpenPopover(prev => (prev === 'strategy' ? null : 'strategy'))}
+            onClick={() => {
+              const next = openPopover === 'model' ? null : 'model';
+              setOpenPopover(next);
+              if (next === 'model' && activeCatalog.length === 0) {
+                onRefreshCatalog(currentProvider, false);
+              }
+            }}
+            title="切换模型与思考深度"
           >
-            <span
-              className={`${styles.strategyDot} ${autoTranslate ? styles.strategyDotActive : ''} ${
-                isTranslating || isPreTranslating ? styles.strategyDotPulse : ''
-              }`}
-            />
-            <span>{strategySummary}</span>
-            <ChevronDown size={12} className={styles.strategyChevron} />
+            <Sparkles size={12} style={{ color: 'var(--primary)' }} />
+            <span>{activeModelShortLabel}</span>
+            <ChevronDown size={11} className={styles.strategyChevron} />
           </button>
 
-          {openPopover === 'strategy' && (
+          {openPopover === 'model' && (
             <div
               className={`${styles.popoverPanel} ${styles.popoverRight}`}
-              style={{ width: '268px' }}
+              style={{ width: '312px' }}
             >
               <div className={styles.popoverSection}>
-                <button
-                  type="button"
-                  className={styles.popoverActionBtn}
-                  onClick={() => {
-                    onTranslateCurrentPage();
-                    setOpenPopover(null);
-                  }}
-                  disabled={isTranslating}
-                >
-                  <RefreshCw size={13} className={isTranslating ? styles.spinAnim : ''} />
-                  <span>
-                    {isTranslating
-                      ? '正在流式精译本页...'
-                      : hasCachedTranslation
-                        ? `重新翻译当前页 (P.${pageNumber})`
-                        : `立即翻译当前页 (P.${pageNumber})`}
-                  </span>
-                </button>
-              </div>
+                <div className={styles.quickProviderRow}>
+                  {(['gcp', 'aistudio', 'agnes'] as LlmProviderType[]).map(p => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`${styles.quickProviderTab} ${
+                        currentProvider === p ? styles.quickProviderTabActive : ''
+                      }`}
+                      onClick={() => handleQuickProviderClick(p)}
+                    >
+                      {PROVIDER_LABELS[p]}
+                    </button>
+                  ))}
+                </div>
 
-              <div className={styles.popoverSection}>
-                <div className={styles.popoverRow}>
-                  <div>
-                    <div className={styles.popoverLabel}>翻页自动翻译</div>
-                    <div className={styles.popoverHint}>翻至未译页面时自动生成学术译文</div>
-                  </div>
+                <div className={styles.popoverHeaderBetween}>
+                  <span className={styles.popoverLabel}>模型</span>
                   <button
                     type="button"
-                    role="switch"
-                    aria-checked={autoTranslate}
-                    className={`${styles.switchBtn} ${autoTranslate ? styles.switchBtnOn : ''}`}
-                    onClick={onToggleAutoTranslate}
+                    className={styles.ctxTextActionBtn}
+                    onClick={() => onRefreshCatalog(currentProvider, true)}
+                    disabled={catalogLoading[currentProvider]}
                   >
-                    <span className={styles.switchThumb} />
+                    <RefreshCw
+                      size={11}
+                      className={catalogLoading[currentProvider] ? styles.spinAnim : ''}
+                    />
+                    <span>刷新</span>
                   </button>
+                </div>
+
+                <div className={styles.quickModelList}>
+                  {activeCatalog.map(m => {
+                    const selected = m.id === activeModelId;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`${styles.quickModelOption} ${
+                          selected ? styles.quickModelOptionActive : ''
+                        }`}
+                        onClick={() => handleQuickModelPick(m.id)}
+                      >
+                        <div className={styles.quickModelTextCol}>
+                          <span className={styles.quickModelName}>{m.label}</span>
+                          {m.badge && <span className={styles.quickModelBadge}>{m.badge}</span>}
+                        </div>
+                        {selected && <Check size={13} style={{ color: 'var(--primary)' }} />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
               <div className={styles.popoverSection}>
                 <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
-                  后台提前预读页数
+                  思考深度
                 </div>
-                <div className={styles.preloadGrid}>
-                  {PRELOAD_OPTIONS.map(opt => (
+                <div className={styles.thinkingSegmentBar}>
+                  {THINKING_LEVEL_OPTIONS.map(opt => (
                     <button
                       key={opt.value}
                       type="button"
-                      className={`${styles.preloadOption} ${
-                        preloadCount === opt.value ? styles.preloadOptionActive : ''
+                      className={`${styles.thinkingSegmentBtn} ${
+                        (llmSettings.thinkingLevel as ThinkingLevelType) === opt.value
+                          ? styles.thinkingSegmentBtnActive
+                          : ''
                       }`}
-                      onClick={() => onChangePreloadCount(opt.value)}
+                      onClick={() => onQuickSaveLlm({ thinkingLevel: opt.value })}
                     >
                       {opt.label}
                     </button>
                   ))}
                 </div>
-                <div className={styles.popoverHint} style={{ marginTop: '6px' }}>
-                  译文自动存入云端 Firestore，多设备共享免重译
-                </div>
               </div>
 
-              <div className={styles.popoverFooterStat}>
-                <span>云端已译页数</span>
-                <strong>
-                  {cachedPagesCount} {numPages > 0 ? `/ ${numPages}` : ''} 页
-                </strong>
-              </div>
+              <button
+                type="button"
+                className={styles.popoverBottomLink}
+                onClick={() => {
+                  setOpenPopover(null);
+                  onOpenSettings(currentProvider);
+                }}
+              >
+                <Settings size={12} />
+                <span>管理密钥与自定义模型...</span>
+              </button>
             </div>
           )}
         </div>
 
-        {/* 2. Aa 阅读排版弹出框 */}
-        <div className={styles.popoverAnchor}>
-          <button
-            type="button"
-            className={`${styles.headerIconBtn} ${
-              openPopover === 'typography' ? styles.headerIconBtnActive : ''
-            }`}
-            onClick={() => setOpenPopover(prev => (prev === 'typography' ? null : 'typography'))}
-            aria-label="阅读排版设置"
-            title="字体与字号"
-          >
-            <Type size={15} />
-          </button>
-
-          {openPopover === 'typography' && (
-            <div
-              className={`${styles.popoverPanel} ${styles.popoverRight}`}
-              style={{ width: '240px' }}
+        {/* 2. 翻译与预读策略（仅在双栏或译文模式下显示） */}
+        {layoutMode !== 'source' && (
+          <div className={styles.popoverAnchor} data-popover-root="true">
+            <button
+              type="button"
+              className={`${styles.strategyPill} ${
+                openPopover === 'strategy' ? styles.strategyPillOpen : ''
+              }`}
+              onClick={() => setOpenPopover(prev => (prev === 'strategy' ? null : 'strategy'))}
             >
-              <div className={styles.popoverSection}>
-                <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
-                  译文字体
-                </div>
-                <div className={styles.fontFamilyGrid}>
-                  <button
-                    type="button"
-                    className={`${styles.fontFamilyOption} ${
-                      readerFont === 'serif' ? styles.fontFamilyOptionActive : ''
-                    }`}
-                    style={{ fontFamily: 'var(--font-serif)' }}
-                    onClick={() => onChangeReaderFont('serif')}
-                  >
-                    衬线书宋
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.fontFamilyOption} ${
-                      readerFont === 'sans' ? styles.fontFamilyOptionActive : ''
-                    }`}
-                    style={{ fontFamily: 'var(--font-sans)' }}
-                    onClick={() => onChangeReaderFont('sans')}
-                  >
-                    现代黑体
-                  </button>
-                </div>
-              </div>
+              <span
+                className={`${styles.strategyDot} ${autoTranslate ? styles.strategyDotActive : ''} ${
+                  isTranslating || isPreTranslating ? styles.strategyDotPulse : ''
+                }`}
+              />
+              <span>{strategySummary}</span>
+              <ChevronDown size={12} className={styles.strategyChevron} />
+            </button>
 
-              <div className={styles.popoverSection}>
-                <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
-                  正文大小
-                </div>
-                <div className={styles.fontStepperRow}>
+            {openPopover === 'strategy' && (
+              <div
+                className={`${styles.popoverPanel} ${styles.popoverRight}`}
+                style={{ width: '256px' }}
+              >
+                <div className={styles.popoverSection}>
                   <button
                     type="button"
-                    className={styles.fontStepperBtn}
-                    onClick={() => onChangeFontSize(Math.max(13, fontSize - 1))}
-                    disabled={fontSize <= 13}
+                    className={styles.popoverActionBtn}
+                    onClick={() => {
+                      onTranslateCurrentPage();
+                      setOpenPopover(null);
+                    }}
+                    disabled={isTranslating}
                   >
-                    A−
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.fontSizeValue}
-                    onClick={() => onChangeFontSize(16)}
-                  >
-                    {fontSize} px
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.fontStepperBtn}
-                    onClick={() => onChangeFontSize(Math.min(26, fontSize + 1))}
-                    disabled={fontSize >= 26}
-                  >
-                    A+
+                    <RefreshCw size={13} className={isTranslating ? styles.spinAnim : ''} />
+                    <span>
+                      {isTranslating
+                        ? '正在翻译本页...'
+                        : hasCachedTranslation
+                          ? `重译第 ${pageNumber} 页`
+                          : `翻译第 ${pageNumber} 页`}
+                    </span>
                   </button>
                 </div>
-              </div>
 
-              {isImmersive && (
                 <div className={styles.popoverSection}>
                   <div className={styles.popoverRow}>
-                    <div>
-                      <div className={styles.popoverLabel}>沉浸版心宽度</div>
-                      <div className={styles.popoverHint}>
-                        {fullWidthReading ? '宽幅全屏展开' : '经典 68 字舒适行宽'}
-                      </div>
-                    </div>
+                    <div className={styles.popoverLabel}>翻页自动翻译</div>
                     <button
                       type="button"
-                      className={styles.preloadOption}
-                      onClick={onToggleFullWidthReading}
+                      role="switch"
+                      aria-checked={autoTranslate}
+                      aria-label="翻页自动翻译"
+                      className={`${styles.switchBtn} ${autoTranslate ? styles.switchBtnOn : ''}`}
+                      onClick={onToggleAutoTranslate}
                     >
-                      {fullWidthReading ? '标准行宽' : '铺满宽屏'}
+                      <span className={styles.switchThumb} />
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
 
-        {/* 3. 更多工具菜单 */}
+                <div className={styles.popoverSection}>
+                  <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
+                    提前预译页数
+                  </div>
+                  <div className={styles.preloadGrid}>
+                    {PRELOAD_OPTIONS.map(opt => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`${styles.preloadOption} ${
+                          preloadCount === opt.value ? styles.preloadOptionActive : ''
+                        }`}
+                        onClick={() => onChangePreloadCount(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={styles.popoverFooterStat}>
+                  <span>已译页数</span>
+                  <strong>
+                    {cachedPagesCount} {numPages > 0 ? `/ ${numPages}` : ''}
+                  </strong>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. 排版设置 */}
+        {layoutMode !== 'source' && (
+          <div className={styles.popoverAnchor} data-popover-root="true">
+            <button
+              type="button"
+              className={`${styles.headerIconBtn} ${
+                openPopover === 'typography' ? styles.headerIconBtnActive : ''
+              }`}
+              onClick={() =>
+                setOpenPopover(prev => (prev === 'typography' ? null : 'typography'))
+              }
+              aria-label="字体与字号"
+              title="字体与字号"
+            >
+              <Type size={15} />
+            </button>
+
+            {openPopover === 'typography' && (
+              <div
+                className={`${styles.popoverPanel} ${styles.popoverRight}`}
+                style={{ width: '232px' }}
+              >
+                <div className={styles.popoverSection}>
+                  <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
+                    译文字体
+                  </div>
+                  <div className={styles.fontFamilyGrid}>
+                    <button
+                      type="button"
+                      className={`${styles.fontFamilyOption} ${
+                        readerFont === 'serif' ? styles.fontFamilyOptionActive : ''
+                      }`}
+                      style={{ fontFamily: 'var(--font-serif)' }}
+                      onClick={() => onChangeReaderFont('serif')}
+                    >
+                      衬线书宋
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.fontFamilyOption} ${
+                        readerFont === 'sans' ? styles.fontFamilyOptionActive : ''
+                      }`}
+                      style={{ fontFamily: 'var(--font-sans)' }}
+                      onClick={() => onChangeReaderFont('sans')}
+                    >
+                      现代黑体
+                    </button>
+                  </div>
+                </div>
+
+                <div className={styles.popoverSection}>
+                  <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
+                    字号
+                  </div>
+                  <div className={styles.fontStepperRow}>
+                    <button
+                      type="button"
+                      className={styles.fontStepperBtn}
+                      onClick={() => onChangeFontSize(Math.max(13, fontSize - 1))}
+                      disabled={fontSize <= 13}
+                    >
+                      A−
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.fontSizeValue}
+                      onClick={() => onChangeFontSize(16)}
+                    >
+                      {fontSize} px
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.fontStepperBtn}
+                      onClick={() => onChangeFontSize(Math.min(26, fontSize + 1))}
+                      disabled={fontSize >= 26}
+                    >
+                      A+
+                    </button>
+                  </div>
+                </div>
+
+                {layoutMode === 'translation' && (
+                  <div className={styles.popoverSection}>
+                    <div className={styles.popoverRow}>
+                      <div className={styles.popoverLabel}>版心宽度</div>
+                      <button
+                        type="button"
+                        className={styles.preloadOption}
+                        onClick={onToggleFullWidthReading}
+                      >
+                        {fullWidthReading ? '标准行宽' : '宽屏铺满'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. 更多菜单 */}
         <div className={styles.popoverAnchor}>
           <button
             type="button"
@@ -626,8 +793,8 @@ export function ReaderHeader({
               openPopover === 'more' ? styles.headerIconBtnActive : ''
             }`}
             onClick={() => setOpenPopover(prev => (prev === 'more' ? null : 'more'))}
-            aria-label="更多工具"
-            title="更多工具"
+            aria-label="更多操作"
+            title="更多操作"
           >
             <MoreHorizontal size={16} />
           </button>
@@ -635,7 +802,7 @@ export function ReaderHeader({
           {openPopover === 'more' && (
             <div
               className={`${styles.popoverPanel} ${styles.popoverRight}`}
-              style={{ width: '238px', padding: '5px' }}
+              style={{ width: '220px', padding: '5px' }}
             >
               <button
                 type="button"
@@ -643,11 +810,12 @@ export function ReaderHeader({
                 disabled={isOcrLoading}
                 onClick={() => {
                   setOpenPopover(null);
+                  if (layoutMode === 'source') onChangeLayoutMode('split');
                   onRunOcrAndTranslate();
                 }}
               >
                 <ScanText size={14} className={styles.menuItemIcon} />
-                <span>视觉公式 OCR 并翻译</span>
+                <span>识别扫描页并翻译</span>
               </button>
 
               <button
@@ -656,11 +824,12 @@ export function ReaderHeader({
                 disabled={isOcrLoading}
                 onClick={() => {
                   setOpenPopover(null);
+                  if (layoutMode === 'source') onChangeLayoutMode('split');
                   onRunOcrOnly();
                 }}
               >
                 <ScanText size={14} className={styles.menuItemIcon} />
-                <span>仅提取本页 LaTeX 原文</span>
+                <span>仅提取本页版面文字</span>
               </button>
 
               <button
@@ -673,7 +842,7 @@ export function ReaderHeader({
                 }}
               >
                 <Download size={14} className={styles.menuItemIcon} />
-                <span>导出已译章节 (.md)</span>
+                <span>导出已译内容 (.md)</span>
               </button>
 
               <div className={styles.menuDivider} />
@@ -684,14 +853,14 @@ export function ReaderHeader({
                 ) : (
                   <Moon size={14} className={styles.menuItemIcon} />
                 )}
-                <span>{theme === 'dark' ? '切换为暖白纸感模式' : '切换为深色夜间模式'}</span>
+                <span>{theme === 'dark' ? '浅色纸感模式' : '深色夜间模式'}</span>
               </button>
 
               {theme === 'dark' && (
                 <button type="button" className={styles.menuItem} onClick={onToggleDimPdfInDark}>
                   <Eye size={14} className={styles.menuItemIcon} />
-                  <span>夜间柔化 PDF 页面亮度</span>
-                  <span className={styles.menuItemMeta}>{dimPdfInDark ? '已开启' : '关闭'}</span>
+                  <span>柔化 PDF 亮度</span>
+                  <span className={styles.menuItemMeta}>{dimPdfInDark ? '开' : '关'}</span>
                 </button>
               )}
 
@@ -706,7 +875,7 @@ export function ReaderHeader({
                 }}
               >
                 <Settings size={14} className={styles.menuItemIcon} />
-                <span>模型档位、语音与偏好设置...</span>
+                <span>模型与密钥设置...</span>
               </button>
             </div>
           )}
@@ -714,7 +883,7 @@ export function ReaderHeader({
 
         <span className={styles.headerDivider} />
 
-        {/* 4. 最右边缘：ADK 伴读与书摘侧栏开关 */}
+        {/* 5. 伴读与书摘侧栏开关 */}
         <button
           ref={toggleBtnRef}
           type="button"
@@ -722,8 +891,8 @@ export function ReaderHeader({
             isCompanionOpen ? styles.headerIconBtnActive : ''
           }`}
           onClick={onToggleCompanion}
-          aria-label={isCompanionOpen ? '收起 ADK 伴读侧栏' : '展开 ADK 伴读侧栏'}
-          title={isCompanionOpen ? '收起侧栏' : 'ADK 研读助手与书摘批注'}
+          aria-label={isCompanionOpen ? '收起伴读侧栏' : '展开伴读侧栏'}
+          title={isCompanionOpen ? '收起侧栏' : '伴读与书摘'}
         >
           <PanelRight size={16} />
           {!isCompanionOpen && clipsCount > 0 && (

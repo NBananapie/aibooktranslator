@@ -1,12 +1,14 @@
 /**
- * 私有文献工作台后端 API 客户端（REST、流式翻译、ADK SSE 与 Gemini Live WebSocket 地址构造）。
+ * 后端 API 客户端（书架、多通道模型目录、账号密钥配置、流式翻译、共读 SSE 与实时语音 WebSocket）。
  */
 
 import {
   CachedPaperRecord,
   ClipItem,
-  ModelTier,
+  DocCategory,
+  LlmProviderType,
   ReadingStatus,
+  ThinkingLevelType,
   TocItem,
 } from './db';
 
@@ -23,11 +25,56 @@ export interface UserProfile {
   defaultVoice: string;
 }
 
+export interface UserLlmSettings {
+  provider: LlmProviderType;
+  gcpModel: string;
+  hasAistudioKey: boolean;
+  aistudioKeyHint: string;
+  aistudioModel: string;
+  hasAgnesKey: boolean;
+  agnesKeyHint: string;
+  agnesBaseUrl: string;
+  agnesModel: string;
+  thinkingLevel: ThinkingLevelType;
+  liveVoice: string;
+  customPrompt: string;
+}
+
+export interface UserLlmSettingsPatch {
+  provider?: LlmProviderType;
+  gcpModel?: string;
+  aistudioApiKey?: string;
+  clearAistudioKey?: boolean;
+  aistudioModel?: string;
+  agnesApiKey?: string;
+  clearAgnesKey?: boolean;
+  agnesBaseUrl?: string;
+  agnesModel?: string;
+  thinkingLevel?: ThinkingLevelType;
+  liveVoice?: string;
+  customPrompt?: string;
+}
+
+export interface ModelOptionItem {
+  id: string;
+  label: string;
+  supportsThinking: boolean;
+  badge: string;
+}
+
+export interface ModelCatalogResponse {
+  provider: LlmProviderType;
+  models: ModelOptionItem[];
+  source: 'live' | 'preset';
+  error: string;
+}
+
 export interface PaperDto {
   id: string;
   fingerprint: string;
   title: string;
   filename: string;
+  docCategory?: DocCategory;
   authors: string[];
   abstract: string;
   sourceUrl: string;
@@ -104,6 +151,7 @@ export function mergeDtoIntoCachedPaper(
 ): CachedPaperRecord {
   return {
     ...dto,
+    docCategory: dto.docCategory ?? existing?.docCategory ?? 'english_book',
     translations: existing?.translations ?? {},
     ocrPages: existing?.ocrPages ?? {},
     clips: existing?.clips ?? [],
@@ -117,6 +165,35 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
   return (await res.json()) as UserProfile;
 }
 
+export async function fetchLlmSettings(): Promise<UserLlmSettings> {
+  const res = await fetch('/api/settings', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await readApiError(res, '读取模型配置失败'));
+  return (await res.json()) as UserLlmSettings;
+}
+
+export async function updateLlmSettingsRemote(
+  patch: UserLlmSettingsPatch
+): Promise<UserLlmSettings> {
+  const res = await fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, '保存模型设置失败'));
+  return (await res.json()) as UserLlmSettings;
+}
+
+export async function fetchModelCatalog(
+  provider: LlmProviderType,
+  refresh = false
+): Promise<ModelCatalogResponse> {
+  const qs = new URLSearchParams({ provider });
+  if (refresh) qs.set('refresh', 'true');
+  const res = await fetch(`/api/models?${qs.toString()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(await readApiError(res, '拉取模型列表失败'));
+  return (await res.json()) as ModelCatalogResponse;
+}
+
 export async function fetchPapers(params?: {
   status?: ReadingStatus | 'all';
   tag?: string;
@@ -128,7 +205,7 @@ export async function fetchPapers(params?: {
   if (params?.q?.trim()) search.set('q', params.q.trim());
   const qs = search.toString();
   const res = await fetch(`/api/papers${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(await readApiError(res, '读取云端文献库失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '读取书架失败'));
   return (await res.json()) as PaperDto[];
 }
 
@@ -140,7 +217,7 @@ export async function uploadPaperPdf(file: File, tags: string[] = []): Promise<P
     method: 'POST',
     body: form,
   });
-  if (!res.ok) throw new Error(await readApiError(res, '上传文献失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '上传 PDF 失败'));
   return (await res.json()) as PaperDto;
 }
 
@@ -153,7 +230,7 @@ export async function importPaperByUrlOrArxiv(
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ urlOrArxiv: urlOrArxiv.trim(), tags }),
   });
-  if (!res.ok) throw new Error(await readApiError(res, '导入远程文献失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '链接导入失败'));
   return (await res.json()) as PaperDto;
 }
 
@@ -162,6 +239,7 @@ export async function patchPaperMeta(
   patch: {
     title?: string;
     filename?: string;
+    docCategory?: DocCategory;
     tags?: string[];
     readingStatus?: ReadingStatus;
     lastReadPage?: number;
@@ -173,7 +251,7 @@ export async function patchPaperMeta(
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(await readApiError(res, '更新文献信息失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '更新信息失败'));
   return (await res.json()) as PaperDto;
 }
 
@@ -181,12 +259,12 @@ export async function deletePaperRemote(paperId: string): Promise<void> {
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}`, {
     method: 'DELETE',
   });
-  if (!res.ok) throw new Error(await readApiError(res, '删除云端文献失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '删除失败'));
 }
 
 export async function fetchPaperPdfBuffer(paperId: string): Promise<ArrayBuffer> {
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/pdf`);
-  if (!res.ok) throw new Error(await readApiError(res, '下载云端 PDF 原件失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '下载 PDF 失败'));
   return res.arrayBuffer();
 }
 
@@ -198,7 +276,7 @@ export async function syncPaperRemote(
     `/api/papers/${encodeURIComponent(paperId)}/sync?since=${Math.max(0, since)}`,
     { cache: 'no-store' }
   );
-  if (!res.ok) throw new Error(await readApiError(res, '同步文献阅读状态失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '同步阅读状态失败'));
   return (await res.json()) as PaperSyncResponse;
 }
 
@@ -228,7 +306,7 @@ export async function patchPaperClip(
       body: JSON.stringify(patch),
     }
   );
-  if (!res.ok) throw new Error(await readApiError(res, '更新书摘批注失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '更新批注失败'));
   return (await res.json()) as ClipItem;
 }
 
@@ -246,7 +324,9 @@ export async function streamPageTranslation(params: {
   sourceText: string;
   previousPageTail?: string;
   customPrompt?: string;
-  modelTier?: ModelTier;
+  provider?: LlmProviderType;
+  model?: string;
+  thinkingLevel?: ThinkingLevelType;
   force?: boolean;
   signal?: AbortSignal;
   onProgress?: (accumulated: string) => void;
@@ -257,7 +337,9 @@ export async function streamPageTranslation(params: {
     sourceText,
     previousPageTail = '',
     customPrompt = '',
-    modelTier = 'fast',
+    provider,
+    model,
+    thinkingLevel,
     force = false,
     signal,
     onProgress,
@@ -272,7 +354,9 @@ export async function streamPageTranslation(params: {
         sourceText,
         previousPageTail,
         customPrompt,
-        modelTier,
+        provider,
+        model,
+        thinkingLevel,
         force,
       }),
       signal,
@@ -302,20 +386,32 @@ export async function runVisionOcrOnPage(params: {
   paperId: string;
   pageNumber: number;
   imageBase64?: string;
-  modelTier?: ModelTier;
+  provider?: LlmProviderType;
+  model?: string;
+  thinkingLevel?: ThinkingLevelType;
   translateAfter?: boolean;
 }): Promise<PageDto> {
-  const { paperId, pageNumber, imageBase64, modelTier = 'fast', translateAfter = false } = params;
+  const {
+    paperId,
+    pageNumber,
+    imageBase64,
+    provider,
+    model,
+    thinkingLevel,
+    translateAfter = false,
+  } = params;
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/pages/${pageNumber}/ocr`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({
       imageBase64,
-      modelTier,
+      provider,
+      model,
+      thinkingLevel,
       translateAfter,
     }),
   });
-  if (!res.ok) throw new Error(await readApiError(res, 'Gemini 视觉公式 OCR 失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '版面识别失败'));
   return (await res.json()) as PageDto;
 }
 
@@ -323,20 +419,20 @@ export async function listPaperSessions(paperId: string): Promise<SessionSummary
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/sessions`, {
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error(await readApiError(res, '获取会话列表失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '获取对话列表失败'));
   return (await res.json()) as SessionSummary[];
 }
 
 export async function createPaperSession(
   paperId: string,
-  title = '文献研读对话'
+  title = '新对话'
 ): Promise<SessionSummary> {
   const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ title }),
   });
-  if (!res.ok) throw new Error(await readApiError(res, '新建研读会话失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '新建对话失败'));
   return (await res.json()) as SessionSummary;
 }
 
@@ -348,7 +444,7 @@ export async function fetchSessionDetail(
     `/api/papers/${encodeURIComponent(paperId)}/sessions/${encodeURIComponent(sessionId)}`,
     { cache: 'no-store' }
   );
-  if (!res.ok) throw new Error(await readApiError(res, '读取会话记录失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '读取对话记录失败'));
   return (await res.json()) as SessionDetail;
 }
 
@@ -357,7 +453,7 @@ export async function deletePaperSession(paperId: string, sessionId: string): Pr
     `/api/papers/${encodeURIComponent(paperId)}/sessions/${encodeURIComponent(sessionId)}`,
     { method: 'DELETE' }
   );
-  if (!res.ok) throw new Error(await readApiError(res, '删除研读会话失败'));
+  if (!res.ok) throw new Error(await readApiError(res, '删除对话失败'));
 }
 
 export interface StreamAdkChatHandlers {
@@ -400,7 +496,9 @@ export async function streamAdkChat(
     selectedText?: string;
     selectedPage?: number;
     pageImageBase64?: string;
-    modelTier?: ModelTier;
+    provider?: LlmProviderType;
+    model?: string;
+    thinkingLevel?: ThinkingLevelType;
     signal?: AbortSignal;
   },
   handlers: StreamAdkChatHandlers
@@ -413,7 +511,9 @@ export async function streamAdkChat(
     selectedText = '',
     selectedPage,
     pageImageBase64,
-    modelTier = 'fast',
+    provider,
+    model,
+    thinkingLevel,
     signal,
   } = params;
 
@@ -428,14 +528,16 @@ export async function streamAdkChat(
         selectedText,
         selectedPage,
         pageImageBase64,
-        modelTier,
+        provider,
+        model,
+        thinkingLevel,
       }),
       signal,
     }
   );
 
   if (!res.ok || !res.body) {
-    throw new Error(await readApiError(res, 'ADK 研读对话请求失败'));
+    throw new Error(await readApiError(res, '对话请求失败'));
   }
 
   const reader = res.body.getReader();
@@ -483,7 +585,6 @@ export function buildLiveWebSocketUrl(params: {
   if (typeof window === 'undefined') {
     return `ws://127.0.0.1:8000/api/live/ws?${qs.toString()}`;
   }
-  // 本地 next dev 运行在 3000 端口时，WebSocket 直连本地 8000 FastAPI 端口；生产单容器同源直连当前 host
   const isLocalNextDev =
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
     window.location.port === '3000';

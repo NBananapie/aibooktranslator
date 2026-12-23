@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import styles from '@/app/page.module.css';
-import { ClipItem } from '@/lib/db';
+import { ClipItem, DocCategory } from '@/lib/db';
 import { ChatMessageView, SessionSummary } from '@/lib/apiClient';
 import { PageTurnBannerState } from '@/hooks/useTextSelection';
 import { TOOL_DISPLAY_LABELS } from '@/hooks/useAdkAssistant';
@@ -30,15 +30,63 @@ import {
   Image as ImageIcon,
   Pencil,
   Check,
-  Wrench,
 } from 'lucide-react';
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
 
-/** 将回答中的 [P.12] 转换为安全内部跳转链接，交由 ReactMarkdown 自定义链接拦截 */
 function linkifyPageCitations(markdown: string): string {
   return markdown.replace(/\[P\.(\d{1,4})\]/g, '[P.$1](#jump-page-$1)');
+}
+
+interface QuickPromptAction {
+  label: string;
+  prompt: string;
+  withVision?: boolean;
+}
+
+function getQuickActions(docCategory: DocCategory, pageNumber: number): QuickPromptAction[] {
+  if (docCategory === 'academic_paper') {
+    return [
+      {
+        label: '提炼本页核心论点',
+        prompt: `请提炼第 ${pageNumber} 页的核心论点、关键概念与论证逻辑。`,
+      },
+      {
+        label: '梳理全文研究脉络',
+        prompt: '请查阅目录与关键章节，梳理本文要解决的核心问题、主要方法路径、关键发现与适用边界，并标注页码。',
+      },
+      {
+        label: '结合画面讲图表公式',
+        prompt: `请结合第 ${pageNumber} 页的书页画面，清晰讲解其中的图表结构或核心公式直觉。`,
+        withVision: true,
+      },
+      {
+        label: '追查相关背景与引文',
+        prompt: '请检索当前页涉及的重要前置概念或关键引文背景，帮助我建立上下文理解。',
+      },
+    ];
+  }
+
+  return [
+    {
+      label: '提炼本页核心观点',
+      prompt: `请提炼第 ${pageNumber} 页的核心观点、论证脉络与值得注意的细节。`,
+    },
+    {
+      label: '梳理全书框架与主线',
+      prompt: '请结合目录与相关章节，帮我梳理这本书的核心主线、章节结构与作者的核心主张，并附页码线索。',
+    },
+    {
+      label: '结合画面解读本页内容',
+      prompt: `请结合第 ${pageNumber} 页画面与正文，解读本页的插图、表格或重点排版内容。`,
+      withVision: true,
+    },
+    {
+      label: '摘录本页重点存入书摘',
+      prompt: `请从第 ${pageNumber} 页提炼最值得留存的核心洞见或金句，直接帮我保存为一条带简明批注的书摘。`,
+    },
+  ];
 }
 
 export interface CompanionDrawerProps {
@@ -46,6 +94,7 @@ export interface CompanionDrawerProps {
   activeTab: 'explain' | 'clips';
   onChangeTab: (tab: 'explain' | 'clips') => void;
   onClose: () => void;
+  docCategory?: DocCategory;
 
   // Multi-page Context Props
   pageNumber: number;
@@ -67,7 +116,7 @@ export interface CompanionDrawerProps {
   explainTargetPage: number;
   onClearExplainSelection: () => void;
 
-  // ADK Multi-Session Assistant Props
+  // Multi-Session Assistant Props
   sessions: SessionSummary[];
   activeSessionId: string;
   messages: ChatMessageView[];
@@ -80,7 +129,7 @@ export interface CompanionDrawerProps {
   onDeleteSession: (sessionId: string) => void;
   onSendQuestion: (overrideQuestion?: string, attachPageImage?: boolean) => void;
 
-  // Gemini Live 1 Props
+  // Live Voice Props
   liveStatus: LiveConnectionState;
   liveError: string;
   liveMuted: boolean;
@@ -109,6 +158,7 @@ export function CompanionDrawer({
   activeTab,
   onChangeTab,
   onClose,
+  docCategory = 'english_book',
   pageNumber,
   numPages,
   contextPages,
@@ -219,7 +269,7 @@ export function CompanionDrawer({
               onClick={() => {
                 if (!Number.isNaN(targetPage)) onJumpToPage(targetPage, '');
               }}
-              title={`点击跳转到第 ${targetPage} 页`}
+              title={`跳至第 ${targetPage} 页`}
             >
               {children}
             </button>
@@ -251,7 +301,7 @@ export function CompanionDrawer({
   const applyRangeInput = () => {
     const parsed = parsePageRangeInput(rangeInput, maxBookPage);
     if (parsed.length === 0) {
-      showToast('请输入有效页码，例如 3-7, 12', 'warning');
+      showToast('请输入有效页码，如 3-7, 12', 'warning');
       return;
     }
     onSetContextPages(parsed);
@@ -270,10 +320,11 @@ export function CompanionDrawer({
 
   const hasConversation = messages.length > 0 || isStreaming;
   const isLongQuote = explainTargetText.trim().length > 26;
+  const quickActions = getQuickActions(docCategory, pageNumber);
 
   return (
     <aside className={styles.companionDrawer} data-interactive-protected="true">
-      {/* 顶部标签栏 */}
+      {/* 顶部简洁标签栏 */}
       <div className={styles.drawerHeader}>
         <div className={styles.drawerTabGroup} role="tablist">
           <button
@@ -284,7 +335,7 @@ export function CompanionDrawer({
             onClick={() => onChangeTab('explain')}
           >
             <Sparkles size={13} />
-            <span>ADK 研读助手</span>
+            <span>伴读</span>
           </button>
           <button
             type="button"
@@ -294,7 +345,7 @@ export function CompanionDrawer({
             onClick={() => onChangeTab('clips')}
           >
             <Bookmark size={13} />
-            <span>书摘批注</span>
+            <span>书摘</span>
             {clips.length > 0 && <span className={styles.drawerTabCount}>{clips.length}</span>}
           </button>
         </div>
@@ -312,16 +363,17 @@ export function CompanionDrawer({
 
       {activeTab === 'explain' ? (
         <div className={styles.companionTabBody}>
-          {/* 0. 多会话线程切换栏 + Gemini Live 1 实时语音开关 */}
+          {/* 对话切换与语音开关 */}
           <div className={styles.sessionToolbar}>
             <select
+              name="sessionThread"
+              aria-label="切换对话记录"
               value={activeSessionId}
               onChange={e => onSelectSession(e.target.value)}
               className={styles.sessionSelect}
-              aria-label="选择文献研读对话线程"
             >
               {sessions.length === 0 ? (
-                <option value="">当前对话（提问后自动创建云端记录）</option>
+                <option value="">新对话</option>
               ) : (
                 sessions.map(s => (
                   <option key={s.id} value={s.id}>
@@ -335,7 +387,8 @@ export function CompanionDrawer({
               type="button"
               className={styles.sessionIconBtn}
               onClick={onNewSession}
-              title="新建独立研读对话线程"
+              aria-label="新建对话"
+              title="新建对话"
             >
               <Plus size={13} />
             </button>
@@ -345,7 +398,8 @@ export function CompanionDrawer({
                 type="button"
                 className={styles.sessionIconBtn}
                 onClick={() => onDeleteSession(activeSessionId)}
-                title="删除当前对话线程"
+                aria-label="删除此对话"
+                title="删除此对话"
               >
                 <Trash2 size={12} />
               </button>
@@ -361,10 +415,10 @@ export function CompanionDrawer({
                     : ''
               }`}
               onClick={() => setShowLivePanel(prev => !prev)}
-              title="展开或收起 Gemini Live 1 实时语音与视觉伴读舱"
+              title="语音共读"
             >
               <Radio size={12} />
-              <span>Live</span>
+              <span>语音</span>
             </button>
           </div>
 
@@ -386,11 +440,11 @@ export function CompanionDrawer({
             />
           )}
 
-          {/* 1. 单行紧凑多页上下文栏 */}
+          {/* 书页上下文栏 */}
           <div className={styles.ctxSection} ref={pickerAnchorRef}>
             <div className={styles.ctxTopRow}>
               <div className={styles.ctxLeftInline}>
-                <span className={styles.ctxLabel}>上下文</span>
+                <span className={styles.ctxLabel}>页码</span>
                 {!isManyPages ? (
                   <div className={styles.ctxInlineChips}>
                     {contextPages.map(p => (
@@ -421,9 +475,8 @@ export function CompanionDrawer({
                     onClick={() => setIsCtxExpanded(prev => !prev)}
                   >
                     <span className={styles.ctxSummaryRange}>{rangeSummary}</span>
-                    <span className={styles.ctxSummaryCount}>· 共{contextPages.length}页</span>
+                    <span className={styles.ctxSummaryCount}>· {contextPages.length}页</span>
                     <span className={styles.ctxSummaryChevron}>
-                      {isCtxExpanded ? '收起' : '展开'}
                       {isCtxExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                     </span>
                   </button>
@@ -437,7 +490,7 @@ export function CompanionDrawer({
                     className={styles.ctxResetBtn}
                     onClick={onResetContextToCurrentPage}
                   >
-                    重置单页
+                    仅本页
                   </button>
                 )}
                 <button
@@ -468,6 +521,7 @@ export function CompanionDrawer({
                         type="button"
                         className={styles.ctxMicroChipRemove}
                         onClick={() => onRemoveContextPage(p)}
+                        aria-label={`移除第 ${p} 页`}
                       >
                         ×
                       </button>
@@ -482,7 +536,7 @@ export function CompanionDrawer({
                 {pageTurnBanner.mode === 'auto_added' ? (
                   <>
                     <span className={styles.pageTurnText}>
-                      翻页已加入 <strong>P.{pageTurnBanner.page}</strong>
+                      已并入 <strong>P.{pageTurnBanner.page}</strong>
                     </span>
                     <div className={styles.pageTurnActions}>
                       <button
@@ -490,7 +544,7 @@ export function CompanionDrawer({
                         className={styles.pageTurnActionBtn}
                         onClick={onResetContextToCurrentPage}
                       >
-                        仅保留 P.{pageTurnBanner.page}
+                        仅看 P.{pageTurnBanner.page}
                       </button>
                       <button
                         type="button"
@@ -503,6 +557,7 @@ export function CompanionDrawer({
                         type="button"
                         className={styles.pageTurnClose}
                         onClick={onDismissPageTurnBanner}
+                        aria-label="关闭翻页提示"
                       >
                         ×
                       </button>
@@ -511,7 +566,7 @@ export function CompanionDrawer({
                 ) : (
                   <>
                     <span className={styles.pageTurnText}>
-                      已翻至 <strong>P.{pageTurnBanner.page}</strong>（未加入）
+                      已翻至 <strong>P.{pageTurnBanner.page}</strong>
                     </span>
                     <div className={styles.pageTurnActions}>
                       <button
@@ -519,19 +574,20 @@ export function CompanionDrawer({
                         className={styles.pageTurnActionBtn}
                         onClick={onIncludeCurrentPageInContext}
                       >
-                        加入 P.{pageTurnBanner.page}
+                        并入 P.{pageTurnBanner.page}
                       </button>
                       <button
                         type="button"
                         className={styles.pageTurnActionBtn}
                         onClick={onResetContextToCurrentPage}
                       >
-                        仅保留 P.{pageTurnBanner.page}
+                        仅看 P.{pageTurnBanner.page}
                       </button>
                       <button
                         type="button"
                         className={styles.pageTurnClose}
                         onClick={onDismissPageTurnBanner}
+                        aria-label="关闭翻页提示"
                       >
                         ×
                       </button>
@@ -549,7 +605,7 @@ export function CompanionDrawer({
                     className={styles.ctxPresetBtn}
                     onClick={onResetContextToCurrentPage}
                   >
-                    仅当前页 (P.{pageNumber})
+                    仅当前页
                   </button>
                   <button
                     type="button"
@@ -560,9 +616,6 @@ export function CompanionDrawer({
                   </button>
                 </div>
 
-                <div className={styles.popoverHint} style={{ marginBottom: '5px' }}>
-                  点击增减邻近页（绿点表示已有译文缓存）
-                </div>
                 <div className={styles.ctxPageGrid}>
                   {nearbyPages.map(p => {
                     const selected = contextPages.includes(p);
@@ -588,13 +641,15 @@ export function CompanionDrawer({
 
                 <div className={styles.ctxRangeRow}>
                   <input
+                    name="pageRange"
+                    aria-label="输入页码范围"
                     type="text"
                     value={rangeInput}
                     onChange={e => setRangeInput(e.target.value)}
                     onKeyDown={e => {
                       if (e.key === 'Enter') applyRangeInput();
                     }}
-                    placeholder="输入范围，如 3-8, 12"
+                    placeholder="页码范围，如 3-8, 12"
                     className={styles.ctxRangeInput}
                   />
                   <button
@@ -602,23 +657,24 @@ export function CompanionDrawer({
                     className={styles.ctxPresetBtn}
                     onClick={applyRangeInput}
                   >
-                    应用
+                    确定
                   </button>
                 </div>
 
                 <label className={styles.ctxAutoAppendLabel}>
                   <input
+                    name="autoAppendPage"
                     type="checkbox"
                     checked={autoAppendCompanionPage}
                     onChange={e => onChangeAutoAppendCompanionPage(e.target.checked)}
                   />
-                  <span>伴读开启时，翻页自动将新页并入上下文</span>
+                  <span>翻页时自动并入新页码</span>
                 </label>
               </div>
             )}
           </div>
 
-          {/* 2. 划词引用条 */}
+          {/* 划词引用条 */}
           {explainTargetText && (
             <div className={styles.quoteStrip}>
               <div className={styles.quoteStripRow}>
@@ -653,60 +709,21 @@ export function CompanionDrawer({
             </div>
           )}
 
-          {/* 3. 多智能体对话流 */}
+          {/* 对话流：零说明废话，空态直接呈现体裁自适应快捷动作 */}
           <div className={styles.explainStream}>
             {!hasConversation ? (
-              <div className={styles.explainEmptyState}>
-                <div className={styles.explainEmptyTitle}>ADK 多智能体文献深读</div>
-                <div className={styles.explainEmptyDesc}>
-                  可自动检索本文全部页面、联网核查 ArXiv / Semantic Scholar 引文、拆解公式架构或点击右上角「Live」开启实时语音看图研讨。
-                </div>
+              <div className={styles.explainQuickStartBox}>
                 <div className={styles.starterChips}>
-                  <button
-                    type="button"
-                    className={styles.starterChip}
-                    onClick={() =>
-                      onSendQuestion(
-                        '请调用论文结构拆解智能体，系统梳理本文的研究问题、核心贡献、方法与公式直觉、关键实验结论及局限性，并标注对应页码引用。'
-                      )
-                    }
-                  >
-                    结构化拆解全篇论文（问题 / 方法 / 实验 / 局限）
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.starterChip}
-                    onClick={() =>
-                      onSendQuestion(
-                        `请结合第 ${pageNumber} 页画面与上下文，详细讲解本页中的核心公式推导或架构图表含义。`,
-                        true
-                      )
-                    }
-                  >
-                    结合本页画面讲解图表与数学公式
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.starterChip}
-                    onClick={() =>
-                      onSendQuestion(
-                        '请检索当前页提到的重要参考文献或前置方法（可通过 ArXiv / Semantic Scholar 查询），说明它们与本文的演进关系。'
-                      )
-                    }
-                  >
-                    追查当前页核心引文与相关工作脉络
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.starterChip}
-                    onClick={() =>
-                      onSendQuestion(
-                        `请提炼当前第 ${pageNumber} 页最关键的学术结论，并直接调用工具保存为一条带批注的云端书摘。`
-                      )
-                    }
-                  >
-                    提炼本页关键结论并自动写入云端书摘
-                  </button>
+                  {quickActions.map(act => (
+                    <button
+                      key={act.label}
+                      type="button"
+                      className={styles.starterChip}
+                      onClick={() => onSendQuestion(act.prompt, Boolean(act.withVision))}
+                    >
+                      {act.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : (
@@ -724,11 +741,10 @@ export function CompanionDrawer({
                       {(msg.toolCalls?.length > 0 || msg.modality === 'voice') && (
                         <div className={styles.toolChipsRow}>
                           {msg.modality === 'voice' && (
-                            <span className={styles.voiceModalityBadge}>Live 语音回复</span>
+                            <span className={styles.voiceModalityBadge}>语音</span>
                           )}
                           {msg.toolCalls?.map(tool => (
                             <span key={tool} className={styles.toolUsedChip}>
-                              <Wrench size={10} />
                               <span>{TOOL_DISPLAY_LABELS[tool] || tool}</span>
                             </span>
                           ))}
@@ -745,7 +761,7 @@ export function CompanionDrawer({
                           </ReactMarkdown>
                         </div>
                       ) : (
-                        <div className={styles.thinkingDots}>正在调阅文献上下文与推理...</div>
+                        <div className={styles.thinkingDots}>思考中...</div>
                       )}
                     </div>
                   )
@@ -753,7 +769,7 @@ export function CompanionDrawer({
 
                 {runningTools.length > 0 && (
                   <div className={styles.thinkingDots}>
-                    正在执行：{runningTools.map(t => TOOL_DISPLAY_LABELS[t] || t).join('、')}...
+                    {runningTools.map(t => TOOL_DISPLAY_LABELS[t] || t).join(' · ')}...
                   </div>
                 )}
                 <div ref={streamEndRef} />
@@ -761,7 +777,7 @@ export function CompanionDrawer({
             )}
           </div>
 
-          {/* 4. 底部提问输入框（支持附带当前页图像） */}
+          {/* 底部输入栏 */}
           <div className={styles.explainFooter}>
             <div className={styles.explainInputRow}>
               <button
@@ -770,16 +786,15 @@ export function CompanionDrawer({
                   attachSnapshotOnSend ? styles.attachVisionBtnActive : ''
                 }`}
                 onClick={() => setAttachSnapshotOnSend(prev => !prev)}
-                title={
-                  attachSnapshotOnSend
-                    ? `已开启：发送时附带第 ${pageNumber} 页画面截图`
-                    : `点击附带第 ${pageNumber} 页画面截图提问`
-                }
+                aria-label="附带本页画面"
+                title={attachSnapshotOnSend ? '已附带本页画面' : '附带本页画面提问'}
               >
                 <ImageIcon size={14} />
               </button>
 
               <input
+                name="chatInput"
+                aria-label="输入问题"
                 type="text"
                 value={inputValue}
                 onChange={e => onInputChange(e.target.value)}
@@ -790,11 +805,7 @@ export function CompanionDrawer({
                     setAttachSnapshotOnSend(false);
                   }
                 }}
-                placeholder={
-                  attachSnapshotOnSend
-                    ? `附带 P.${pageNumber} 画面提问...`
-                    : `基于 ${rangeSummary} 或整篇文献提问...`
-                }
+                placeholder={attachSnapshotOnSend ? '结合本页画面提问...' : '输入问题...'}
                 className={styles.explainInput}
                 disabled={isStreaming}
               />
@@ -807,7 +818,7 @@ export function CompanionDrawer({
                   setAttachSnapshotOnSend(false);
                 }}
                 disabled={isStreaming || !inputValue.trim()}
-                aria-label="发送提问"
+                aria-label="发送"
               >
                 <Send size={13} />
               </button>
@@ -815,18 +826,18 @@ export function CompanionDrawer({
           </div>
         </div>
       ) : (
-        /* Tab 2: 书摘与研读批注列表 */
+        /* 书摘列表 */
         <div className={styles.companionTabBody}>
           {clips.length > 0 && (
             <div className={styles.clipsToolbar}>
-              <span className={styles.clipsToolbarHint}>点击页码定位原文，可补充批注</span>
+              <span className={styles.clipsToolbarHint}>共 {clips.length} 条</span>
               <div className={styles.clipsToolbarActions}>
                 <button
                   type="button"
                   className={styles.ctxTextActionBtn}
                   onClick={() => {
                     onCopyAllClips();
-                    showToast(`已复制全部 ${clips.length} 条书摘与批注`, 'success');
+                    showToast(`已复制 ${clips.length} 条书摘`, 'success');
                   }}
                 >
                   <Copy size={11} />
@@ -837,7 +848,7 @@ export function CompanionDrawer({
                   className={styles.ctxTextActionBtn}
                   onClick={() => {
                     onExportClipsMarkdown();
-                    showToast('已导出书摘与批注 Markdown', 'success');
+                    showToast('已导出书摘 Markdown', 'success');
                   }}
                 >
                   <Download size={11} />
@@ -850,9 +861,8 @@ export function CompanionDrawer({
           <div className={styles.clipsList}>
             {clips.length === 0 ? (
               <div className={styles.explainEmptyState}>
-                <div className={styles.explainEmptyTitle}>尚无书摘与批注</div>
                 <div className={styles.explainEmptyDesc}>
-                  在左右两栏划选句子点击「书摘」，或在对话/语音中直接让 ADK 助手帮你提炼结论写入此处，多端实时同步。
+                  在正文中划选句子点击「书摘」，即可留存至此并跨设备同步。
                 </div>
               </div>
             ) : (
@@ -863,7 +873,7 @@ export function CompanionDrawer({
                       type="button"
                       className={styles.clipPageJumpBtn}
                       onClick={() => onJumpToPage(clip.pageNumber, clip.text)}
-                      title="跳转到该页并高亮定位"
+                      title="跳至原文位置"
                     >
                       <span>P.{clip.pageNumber}</span>
                       <ArrowUpRight size={11} />
@@ -877,10 +887,10 @@ export function CompanionDrawer({
                           onClick={() => {
                             onDeleteClip(clip.id);
                             setConfirmDeleteClipId(null);
-                            showToast('已移除该条书摘');
+                            showToast('已删除书摘');
                           }}
                         >
-                          确认删除
+                          删除
                         </button>
                         <button
                           type="button"
@@ -899,7 +909,8 @@ export function CompanionDrawer({
                             setEditingNoteClipId(clip.id);
                             setNoteDraft(clip.note || '');
                           }}
-                          title="编辑研读批注"
+                          aria-label="编辑批注"
+                          title="批注"
                         >
                           <Pencil size={12} />
                         </button>
@@ -910,9 +921,10 @@ export function CompanionDrawer({
                             onCopyClip(
                               clip.note ? `${clip.text}\n批注: ${clip.note}` : clip.text
                             );
-                            showToast('书摘已复制', 'success');
+                            showToast('已复制', 'success');
                           }}
-                          title="复制此条书摘"
+                          aria-label="复制书摘"
+                          title="复制"
                         >
                           <Copy size={12} />
                         </button>
@@ -920,7 +932,8 @@ export function CompanionDrawer({
                           type="button"
                           className={styles.clipActionIconBtn}
                           onClick={() => setConfirmDeleteClipId(clip.id)}
-                          title="删除此条书摘"
+                          aria-label="删除书摘"
+                          title="删除"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -933,10 +946,12 @@ export function CompanionDrawer({
                   {editingNoteClipId === clip.id ? (
                     <div className={styles.clipNoteEditor}>
                       <textarea
+                        name="clipNote"
+                        aria-label="书摘批注"
                         rows={2}
                         value={noteDraft}
                         onChange={e => setNoteDraft(e.target.value)}
-                        placeholder="输入你的研读批注或推导备注..."
+                        placeholder="添加批注..."
                         className={styles.clipNoteTextarea}
                       />
                       <div className={styles.clipNoteEditorActions}>
@@ -953,11 +968,11 @@ export function CompanionDrawer({
                           onClick={() => {
                             onUpdateClipNote(clip.id, noteDraft);
                             setEditingNoteClipId(null);
-                            showToast('批注已同步至云端', 'success');
+                            showToast('批注已保存', 'success');
                           }}
                         >
                           <Check size={11} />
-                          <span>保存批注</span>
+                          <span>保存</span>
                         </button>
                       </div>
                     </div>

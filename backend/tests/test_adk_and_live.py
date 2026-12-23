@@ -25,8 +25,9 @@ from app.agents.tools import (
     search_paper_pages,
 )
 from app.config import Settings
-from app.models import PageRecord, PaperRecord, TocItem
+from app.models import PageRecord, PaperRecord, TocItem, UserLlmSettingsStored
 from app.routers.live import accumulate_live_transcript, is_leading_empty_pcm
+from app.services.gemini_service import resolve_llm_runtime
 from app.storage import get_repository
 from app.storage.local_store import LocalLiteratureRepository
 
@@ -144,16 +145,31 @@ async def test_adk_tools_and_agent_construction(
     actions = drain_ui_actions()
     assert [a["type"] for a in actions] == ["clip_saved", "navigate_page"]
 
-    # 验证 ADK 文本多智能体与 Gemini Live 1 智能体构建无冲突
+    # 验证 GCP、AI Studio 与 Agnes 三通道智能体及思考深度构建无冲突
     settings = Settings(
         ENV="test",
         STORAGE_BACKEND="local",
+        GOOGLE_GENAI_USE_ENTERPRISE=False,
         GEMINI_API_KEY="dummy-key",
     )
-    text_agent = build_text_companion_agent(settings, tier="deep")
-    live_agent = build_live_companion_agent(settings)
-    assert text_agent.name == "literature_companion"
-    assert live_agent.name == "literature_live_companion"
+    stored_gcp = UserLlmSettingsStored(provider="gcp", gcpModel="gemini-4-carbon", thinkingLevel="high")
+    rt_gcp = resolve_llm_runtime(settings, stored_gcp)
+    text_agent = build_text_companion_agent(settings, runtime=rt_gcp, doc_category="academic_paper")
+
+    stored_agnes = UserLlmSettingsStored(
+        provider="agnes",
+        agnesApiKey="sk-agnes-12345678",
+        agnesModel="agnes-3.0-flash",
+        thinkingLevel="medium",
+    )
+    rt_agnes = resolve_llm_runtime(settings, stored_agnes)
+    agnes_agent = build_text_companion_agent(settings, runtime=rt_agnes, doc_category="chinese_book")
+
+    live_agent, live_model_id = build_live_companion_agent(settings, stored=stored_gcp)
+    assert text_agent.name == "reading_companion"
+    assert agnes_agent.name == "reading_companion"
+    assert live_agent.name == "reading_live_companion"
+    assert live_model_id in {"gemini-live-1", "gemini-3.8-live"}
 
 
 def test_leading_empty_pcm_filter() -> None:

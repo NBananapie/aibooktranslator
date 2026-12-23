@@ -1,11 +1,13 @@
 /**
  * 浏览器本地 IndexedDB 高速缓存层（LiteratureCacheDB v1）。
- * - papers：缓存云端文献元数据、已译页面与书摘快照，实现首屏零延迟渲染；
- * - pdfFiles：按 paperId 缓存 PDF 原文件 ArrayBuffer，跨设备首次打开拉取后本地持久缓存。
  */
 
 export type ReadingStatus = 'unread' | 'reading' | 'archived';
 export type ModelTier = 'fast' | 'deep';
+export type LlmProviderType = 'gcp' | 'aistudio' | 'agnes';
+export type ThinkingLevelType = 'auto' | 'minimal' | 'low' | 'medium' | 'high';
+export type DocCategory = 'chinese_book' | 'english_book' | 'academic_paper';
+export type ReaderLayoutMode = 'source' | 'split' | 'translation';
 
 export interface TocItem {
   level: number;
@@ -29,6 +31,7 @@ export interface CachedPaperRecord {
   fingerprint: string;
   title: string;
   filename: string;
+  docCategory?: DocCategory;
   authors: string[];
   abstract: string;
   sourceUrl: string;
@@ -126,7 +129,9 @@ export async function getAllCachedPapers(): Promise<CachedPaperRecord[]> {
   const list = await requestToPromise<CachedPaperRecord[]>(
     db.transaction(PAPERS_STORE, 'readonly').objectStore(PAPERS_STORE).getAll()
   );
-  return list.sort((a, b) => Math.max(b.lastReadTime, b.updatedAt) - Math.max(a.lastReadTime, a.updatedAt));
+  return list.sort(
+    (a, b) => Math.max(b.lastReadTime, b.updatedAt) - Math.max(a.lastReadTime, a.updatedAt)
+  );
 }
 
 export async function saveCachedPaper(record: CachedPaperRecord): Promise<void> {
@@ -155,7 +160,11 @@ export async function updateCachedPaper(
   return next;
 }
 
-export async function saveCachedPdf(id: string, data: ArrayBuffer, fingerprint?: string): Promise<void> {
+export async function saveCachedPdf(
+  id: string,
+  data: ArrayBuffer,
+  fingerprint?: string
+): Promise<void> {
   const db = await getDB();
   const tx = db.transaction(PDF_STORE, 'readwrite');
   tx.objectStore(PDF_STORE).put({ id, fingerprint, data } satisfies PdfFileEntry);

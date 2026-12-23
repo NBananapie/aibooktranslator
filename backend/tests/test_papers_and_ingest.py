@@ -145,3 +145,27 @@ async def test_paper_lifecycle_clips_search_and_sync(tmp_path: Path) -> None:
         assert len(sync_payload["pages"]) == 2
         assert len(sync_payload["clips"]) == 1
         assert sync_payload["paper"]["lastReadPage"] == 2
+
+        # 6. 校验多通道密钥托管（脱敏回显）与动态模型目录
+        put_cfg = await client.put(
+            "/api/settings",
+            json={
+                "provider": "agnes",
+                "agnesApiKey": "sk-secret-agnes-token-9988",
+                "agnesModel": "agnes-3.0-flash",
+                "aistudioApiKey": "test-studio-dummy-key-12345",
+                "thinkingLevel": "high",
+            },
+        )
+        assert put_cfg.status_code == 200
+        cfg_json = put_cfg.json()
+        assert cfg_json["provider"] == "agnes"
+        assert cfg_json["hasAgnesKey"] is True
+        assert "9988" in cfg_json["agnesKeyHint"]
+        assert "sk-secret-agnes-token-9988" not in str(cfg_json)
+        assert cfg_json["hasAistudioKey"] is True
+        assert cfg_json["thinkingLevel"] == "high"
+
+        models_gcp = await client.get("/api/models", params={"provider": "gcp"})
+        assert models_gcp.status_code == 200
+        assert any(m["id"] == "gemini-helium" for m in models_gcp.json()["models"])

@@ -23,7 +23,8 @@ from app.models import (
     SessionDetail,
     SessionSummary,
 )
-from app.services.gemini_service import decode_data_url_image
+from app.routers.settings import load_user_llm_settings
+from app.services.gemini_service import decode_data_url_image, resolve_llm_runtime
 from app.storage import get_repository
 from app.storage.base import LiteratureRepository
 
@@ -194,7 +195,16 @@ async def stream_agent_chat(
         paper_title=paper.title,
         body=body,
     )
-    agent = build_text_companion_agent(settings, tier=body.modelTier)
+    stored_llm = await load_user_llm_settings(repo, user.user_id, settings)
+    runtime = resolve_llm_runtime(
+        settings,
+        stored_llm,
+        provider_override=body.provider,
+        model_override=body.model,
+        thinking_override=body.thinkingLevel,
+        tier_fallback=body.modelTier,
+    )
+    agent = build_text_companion_agent(settings, runtime=runtime, doc_category=paper.docCategory)
     runner = Runner(
         app_name=APP_NAME,
         agent=agent,

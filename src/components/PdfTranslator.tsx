@@ -6,7 +6,7 @@ import styles from '@/app/page.module.css';
 import { useAppContext } from '@/context/AppContext';
 import { useToast } from '@/components/Toast';
 import { useRouter } from 'next/navigation';
-import { ClipItem, activeClips, updateCachedPaper } from '@/lib/db';
+import { ClipItem, activeClips, LlmProviderType, updateCachedPaper } from '@/lib/db';
 import { isLookaheadWindowCached } from '@/lib/pageRanges';
 import { exportTranslationsAsMarkdown } from '@/services/exportService';
 import {
@@ -32,8 +32,13 @@ import { BookOpen, ArrowRight, X } from 'lucide-react';
 
 export default function PdfTranslator({ fileId }: { fileId: string }) {
   const {
-    settings,
-    setModelTier,
+    llmSettings,
+    saveLlmSettings,
+    activeModelId,
+    activeModelShortLabel,
+    modelCatalogs,
+    catalogLoading,
+    loadCatalogForProvider,
     theme,
     toggleTheme,
     fontSize,
@@ -51,9 +56,17 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
   const router = useRouter();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsProviderTab, setSettingsProviderTab] = useState<LlmProviderType | undefined>(
+    undefined
+  );
   const [activeCompanionTab, setActiveCompanionTab] = useState<'explain' | 'clips'>('explain');
 
-  // 1. PDF 视口与云端同步状态
+  const openSettings = useCallback((providerTab?: LlmProviderType) => {
+    setSettingsProviderTab(providerTab);
+    setIsSettingsOpen(true);
+  }, []);
+
+  // 1. PDF 视口、三态阅读布局与多端同步状态
   const {
     dbRecord,
     setDbRecord,
@@ -70,8 +83,9 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     handleSaveTitle,
     leftPaneWidth,
     setLeftPaneWidth,
+    layoutMode,
+    setLayoutMode,
     isImmersive,
-    toggleImmersive,
     setIsResizing,
     pdfRenderWidth,
     zoomScale,
@@ -111,7 +125,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     pdfWrapperRef,
   });
 
-  // 3. 学术流式翻译与预加载
+  // 3. 流式翻译与预加载
   const {
     displayedText,
     isNoTextPage,
@@ -132,13 +146,14 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     pdfDocument,
     pageNumber,
     numPages,
-    settings,
+    llmSettings,
+    layoutMode,
     dbRecord,
     setDbRecord,
     preloadCount,
   });
 
-  // 4. Gemini 视觉公式 OCR
+  // 4. 版面视觉识别
   const [isOcrLoading, setIsOcrLoading] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'translation' | 'ocr_source'>('translation');
   const [fullWidthReading, setFullWidthReading] = useState<boolean>(false);
@@ -176,7 +191,9 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           paperId: fileId,
           pageNumber,
           imageBase64,
-          modelTier: settings.modelTier,
+          provider: llmSettings.provider,
+          model: activeModelId,
+          thinkingLevel: llmSettings.thinkingLevel,
           translateAfter: autoTranslateAfter,
         });
 
@@ -203,13 +220,13 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         if (autoTranslateAfter && pageDto.translationMarkdown) {
           await persistLocalTranslationCache(pageNumber, pageDto.translationMarkdown);
           setViewMode('translation');
-          showToast('Gemini 视觉公式还原与精译完成', 'success');
+          showToast('识别并翻译完成', 'success');
         } else {
           setViewMode('ocr_source');
-          showToast('Gemini 视觉公式原文提取完成', 'success');
+          showToast('文字提取完成', 'success');
         }
       } catch (err) {
-        setError('视觉公式 OCR 失败: ' + (err instanceof Error ? err.message : String(err)));
+        setError(err instanceof Error ? err.message : String(err));
       } finally {
         setIsOcrLoading(false);
       }
@@ -220,17 +237,21 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
       setError,
       getActivePdfPage,
       pageNumber,
-      settings.modelTier,
+      llmSettings.provider,
+      activeModelId,
+      llmSettings.thinkingLevel,
       setDbRecord,
       persistLocalTranslationCache,
       showToast,
     ]
   );
 
-  // 5. 书摘与研读批注管理
+  // 5. 书摘管理
   const handleClipsChange = useCallback(
     (allClips: ClipItem[]) => {
-      setDbRecord(prev => (prev ? { ...prev, clips: allClips, clipCount: allClips.length } : prev));
+      setDbRecord(prev =>
+        prev ? { ...prev, clips: allClips, clipCount: allClips.length } : prev
+      );
     },
     [setDbRecord]
   );
@@ -255,12 +276,12 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     exportClips: handleExportClipsMarkdown,
   } = useClipsManager({
     fileId,
-    filename: dbRecord?.title || file?.name || 'paper.pdf',
+    filename: dbRecord?.title || file?.name || 'book.pdf',
     initialClips,
     onClipsChange: handleClipsChange,
   });
 
-  // 6. 统一处理 ADK 文本智能体与 Gemini Live 语音智能体下发的阅读器联动指令
+  // 6. 共读联动指令
   const handleAgentUiAction = useCallback(
     (action: UiAction) => {
       if (action.type === 'navigate_page') {
@@ -268,16 +289,16 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         if (action.highlightText) {
           highlightTextInPdf(action.highlightText, action.pageNumber);
         }
-        showToast(`已按助手指引跳转至第 ${action.pageNumber} 页`, 'info');
+        showToast(`已翻至第 ${action.pageNumber} 页`, 'info');
       } else if (action.type === 'clip_saved') {
         mergeExternalClip(action.clip);
-        showToast(`助手已保存书摘批注（P.${action.clip.pageNumber}）`, 'success');
+        showToast(`已存入书摘 · P.${action.clip.pageNumber}`, 'success');
       }
     },
     [goToPage, highlightTextInPdf, mergeExternalClip, showToast]
   );
 
-  // 7. ADK 多会话文献研读智能体
+  // 7. 多会话共读助手
   const {
     sessions,
     activeSessionId,
@@ -293,11 +314,13 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     reloadSessions,
   } = useAdkAssistant({
     paperId: fileId,
-    modelTier: settings.modelTier,
+    provider: llmSettings.provider,
+    model: activeModelId,
+    thinkingLevel: llmSettings.thinkingLevel,
     onUiAction: handleAgentUiAction,
   });
 
-  // 8. Gemini Live 1 实时语音视觉伴读
+  // 8. 实时语音共读
   const {
     status: liveStatus,
     errorMessage: liveError,
@@ -314,7 +337,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
   } = useLiveCompanion({
     paperId: fileId,
     activeSessionId,
-    voice: settings.liveVoice,
+    voice: llmSettings.liveVoice,
     pageNumber,
     capturePageSnapshot: captureCurrentPageCompactJpeg,
     onSessionBound: sid => {
@@ -331,7 +354,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     setIsCompanionOpen(true);
   }, [setIsCompanionOpen]);
 
-  // 9. 划词选区与多页上下文管理
+  // 9. 划词选区（弹性适配中文书、外文书与论文）
   const {
     floatingToolbar,
     setFloatingToolbar,
@@ -358,7 +381,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     autoAppendCompanionPage,
     onExplainSelectedQuote: ({ selectedText, selectedPage, contextPages: nextPages }) => {
       sendMessage({
-        question: '请结合学术语境精准解析这段文字/公式的内涵、推导作用与前置背景。',
+        question: '请结合上下文解析这段话的核心含义、作用与延伸背景。',
         contextPages: nextPages,
         selectedText,
         selectedPage,
@@ -373,7 +396,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         try {
           pageImageBase64 = await captureCurrentPageCompactJpeg();
         } catch (err) {
-          console.warn('获取当前页截图失败', err);
+          console.warn('获取当前页画面失败', err);
         }
       }
       await sendMessage({
@@ -395,7 +418,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
       await handleDeleteClip(floatingToolbar.clipId);
       setFloatingToolbar(null);
       window.getSelection()?.removeAllRanges();
-      showToast('已移除该条书摘');
+      showToast('已移除书摘');
       return;
     }
 
@@ -448,15 +471,16 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
   const downloadMarkdown = () => {
     if (Object.keys(translationCache).length === 0) return;
     exportTranslationsAsMarkdown({
-      filename: dbRecord?.title || file?.name || 'paper.pdf',
+      filename: dbRecord?.title || file?.name || 'book.pdf',
       translationCache,
     });
-    showToast('已导出全篇已译章节 (.md)', 'success');
+    showToast('已导出译文 (.md)', 'success');
   };
 
   const cachedPagesCount = Object.keys(translationCache).length;
   const isLookaheadCached =
-    autoTranslate && isLookaheadWindowCached(pageNumber, numPages, preloadCount, translationCache);
+    autoTranslate &&
+    isLookaheadWindowCached(pageNumber, numPages, preloadCount, translationCache);
 
   return (
     <div className={styles.readerShell}>
@@ -477,21 +501,27 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         numPages={numPages}
         onChangePage={changePage}
         onSeekPage={goToPage}
-        isImmersive={isImmersive}
-        onToggleImmersive={toggleImmersive}
+        layoutMode={layoutMode}
+        onChangeLayoutMode={setLayoutMode}
         viewMode={viewMode}
         hasOcrCache={Boolean(ocrCache[pageNumber])}
         onSetViewMode={setViewMode}
-        modelTier={settings.modelTier}
-        onChangeModelTier={tier => {
-          setModelTier(tier);
-          showToast(
-            tier === 'deep'
-              ? '已切换至精研档（gemini-4-carbon）'
-              : '已切换至快读档（gemini-helium）',
-            'info'
+        llmSettings={llmSettings}
+        activeModelId={activeModelId}
+        activeModelShortLabel={activeModelShortLabel}
+        modelCatalogs={modelCatalogs}
+        catalogLoading={catalogLoading}
+        onRefreshCatalog={(p, force) => {
+          loadCatalogForProvider(p, force).catch(err =>
+            showToast(err instanceof Error ? err.message : '拉取列表失败', 'error')
           );
         }}
+        onQuickSaveLlm={patch => {
+          saveLlmSettings(patch).catch(err =>
+            showToast(err instanceof Error ? err.message : '切换失败', 'error')
+          );
+        }}
+        onOpenSettings={openSettings}
         isTranslating={isTranslating}
         hasCachedTranslation={Boolean(translationCache[pageNumber])}
         cachedPagesCount={cachedPagesCount}
@@ -518,7 +548,6 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         onToggleTheme={toggleTheme}
         dimPdfInDark={dimPdfInDark}
         onToggleDimPdfInDark={() => setDimPdfInDark(!dimPdfInDark)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
         isCompanionOpen={isCompanionOpen}
         onToggleCompanion={toggleCompanionDrawer}
         clipsCount={clips.length}
@@ -530,8 +559,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           <div className={styles.resumeBannerText}>
             <BookOpen size={14} className={styles.resumeBannerIcon} />
             <span>
-              云端同步进度：上次读至第 <strong>{resumePrompt.page}</strong> 页
-              {resumePrompt.totalPages ? `（共 ${resumePrompt.totalPages} 页）` : ''}
+              上次读到第 <strong>{resumePrompt.page}</strong> 页
             </span>
           </div>
           <div className={styles.resumeBannerActions}>
@@ -550,6 +578,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
               type="button"
               className={styles.resumeDismissBtn}
               onClick={() => setResumePrompt(null)}
+              aria-label="忽略续读提示"
             >
               <X size={13} />
             </button>
@@ -585,7 +614,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             leftPaneRef={leftPaneRef}
             pdfWrapperRef={pdfWrapperRef}
             leftPaneWidth={leftPaneWidth}
-            isImmersive={isImmersive}
+            layoutMode={layoutMode}
             pdfRenderWidth={pdfRenderWidth}
             zoomScale={zoomScale}
             onZoomIn={zoomIn}
@@ -606,15 +635,15 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           />
 
           <div
-            className={`${styles.resizer} ${isImmersive ? styles.hiddenPane : ''}`}
+            className={`${styles.resizer} ${layoutMode !== 'split' ? styles.hiddenPane : ''}`}
             onMouseDown={() => setIsResizing(true)}
             onDoubleClick={() => setLeftPaneWidth(50)}
-            title="拖拽调整左右分栏宽度，双击复位 50:50"
+            title="拖拽调整比例，双击恢复对半"
           />
 
           <MarkdownPane
             leftPaneWidth={leftPaneWidth}
-            isImmersive={isImmersive}
+            layoutMode={layoutMode}
             viewMode={viewMode}
             isTranslating={isTranslating}
             isOcrLoading={isOcrLoading}
@@ -637,7 +666,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             onRunOcrAndTranslate={() => runOcrOnCurrentPage(true)}
             onRunOcrOnly={() => runOcrOnCurrentPage(false)}
             onExecuteTranslateText={executeTranslateText}
-            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenSettings={() => openSettings()}
             onMarkdownSelection={handleMarkdownSelection}
             onClippedSpanClick={handleClippedSpanClick}
           />
@@ -648,6 +677,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           activeTab={activeCompanionTab}
           onChangeTab={setActiveCompanionTab}
           onClose={() => setIsCompanionOpen(false)}
+          docCategory={dbRecord?.docCategory}
           pageNumber={pageNumber}
           numPages={numPages}
           contextPages={contextPages}
@@ -704,7 +734,11 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         />
       </div>
 
-      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        initialProvider={settingsProviderTab}
+        onClose={() => setIsSettingsOpen(false)}
+      />
     </div>
   );
 }

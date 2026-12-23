@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import styles from '@/app/page.module.css';
-import { ClipItem } from '@/lib/db';
+import { ClipItem, ReaderLayoutMode } from '@/lib/db';
 import { ReaderFontFamily } from '@/context/AppContext';
 import { ScanText, Sparkles, RefreshCw, Settings, AlertCircle } from 'lucide-react';
 import { isValidClippedText } from '@/hooks/useTextSelection';
@@ -265,7 +265,7 @@ const BlockContentRenderer = React.memo(
 
 export interface MarkdownPaneProps {
   leftPaneWidth: number;
-  isImmersive: boolean;
+  layoutMode: ReaderLayoutMode;
   viewMode: 'translation' | 'ocr_source';
   isTranslating: boolean;
   isOcrLoading: boolean;
@@ -292,7 +292,7 @@ export interface MarkdownPaneProps {
 
 export function MarkdownPane({
   leftPaneWidth,
-  isImmersive,
+  layoutMode,
   viewMode,
   isTranslating,
   isOcrLoading,
@@ -321,6 +321,9 @@ export function MarkdownPane({
     [clips, pageNumber]
   );
 
+  const isImmersive = layoutMode === 'translation';
+  const isHidden = layoutMode === 'source';
+
   const articleClasses = [
     styles.markdownArticle,
     readerFont === 'serif' ? styles.markdownSerif : styles.markdownSans,
@@ -332,7 +335,7 @@ export function MarkdownPane({
 
   return (
     <div
-      className={styles.rightPane}
+      className={`${styles.rightPane} ${isHidden ? styles.hiddenPane : ''}`}
       style={{
         flexBasis: isImmersive ? '100%' : `calc(${100 - leftPaneWidth}% - 2px)`,
         flexGrow: 1,
@@ -348,28 +351,28 @@ export function MarkdownPane({
         {isTranslating && !displayedText ? (
           <div className={styles.loadingOverlay}>
             <div className={styles.spinner} />
-            <p>{fullTextThinking ? '正在推敲学术语境与公式结构...' : '正在流式生成学术中文译文...'}</p>
+            <p>{fullTextThinking ? '正在深度思考与推敲译文...' : '正在生成译文...'}</p>
           </div>
         ) : isOcrLoading ? (
           <div className={styles.loadingOverlay}>
             <div className={styles.spinner} />
-            <p>正在通过 Gemini 视觉引擎提取双栏版面、数学公式与表格...</p>
+            <p>正在识别页面文字、表格与公式...</p>
           </div>
         ) : error ? (
           <div className={styles.errorCard}>
             <div className={styles.errorCardHeader}>
               <AlertCircle size={16} />
-              <span>第 {pageNumber} 页处理遇到问题</span>
+              <span>第 {pageNumber} 页处理未完成</span>
             </div>
             <p className={styles.errorCardMsg}>{error}</p>
             <div className={styles.stateCardActions}>
               <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
                 <RefreshCw size={13} />
-                <span>重试本页</span>
+                <span>重试</span>
               </button>
               <button type="button" className={styles.btnSecondary} onClick={onOpenSettings}>
                 <Settings size={13} />
-                <span>查看模型与额度设置</span>
+                <span>模型设置</span>
               </button>
             </div>
           </div>
@@ -378,7 +381,7 @@ export function MarkdownPane({
             <div className={styles.ocrBannerBar}>
               <div className={styles.ocrBannerTitle}>
                 <ScanText size={15} />
-                <span>Gemini 视觉公式还原原文 · 第 {pageNumber} 页</span>
+                <span>第 {pageNumber} 页识别原文</span>
               </div>
               <button
                 type="button"
@@ -386,7 +389,7 @@ export function MarkdownPane({
                 onClick={() => onExecuteTranslateText(ocrText, pageNumber)}
               >
                 <Sparkles size={13} />
-                <span>将此还原原文翻译为中文</span>
+                <span>翻译本页</span>
               </button>
             </div>
             <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
@@ -398,17 +401,14 @@ export function MarkdownPane({
             <div className={styles.stateCardIcon}>
               <ScanText size={20} />
             </div>
-            <h3 className={styles.stateCardTitle}>第 {pageNumber} 页未检测到内嵌文字层</h3>
-            <p className={styles.stateCardDesc}>
-              此页可能为扫描论文、公式密集页或全幅架构图。可使用服务端 Gemini 视觉引擎直接还原 Markdown + LaTeX 并翻译。
-            </p>
+            <h3 className={styles.stateCardTitle}>本页为扫描图或插图页</h3>
             <div className={styles.stateCardActions}>
               <button type="button" className={styles.btn} onClick={onRunOcrAndTranslate}>
                 <ScanText size={14} />
-                <span>视觉公式 OCR 并翻译</span>
+                <span>识别并翻译</span>
               </button>
               <button type="button" className={styles.btnSecondary} onClick={onRunOcrOnly}>
-                <span>仅还原 LaTeX 原文</span>
+                <span>仅提取文字</span>
               </button>
             </div>
           </div>
@@ -417,16 +417,11 @@ export function MarkdownPane({
             <div className={styles.stateCardIcon}>
               <Sparkles size={20} />
             </div>
-            <h3 className={styles.stateCardTitle}>第 {pageNumber} 页尚未生成译文</h3>
-            <p className={styles.stateCardDesc}>
-              {autoTranslate
-                ? '点击下方按钮立即请求本页学术精译（自动保留 LaTeX 公式与引文编号）。'
-                : '当前处于手动翻译模式，可按需翻译本页，或开启翻页自动连译。'}
-            </p>
+            <h3 className={styles.stateCardTitle}>第 {pageNumber} 页待翻译</h3>
             <div className={styles.stateCardActions}>
               <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
                 <Sparkles size={14} />
-                <span>立即翻译本页</span>
+                <span>翻译本页</span>
               </button>
               {!autoTranslate && (
                 <button
@@ -434,7 +429,7 @@ export function MarkdownPane({
                   className={styles.btnSecondary}
                   onClick={onEnableAutoTranslateAndRun}
                 >
-                  <span>开启翻页自动连译</span>
+                  <span>开启自动连译</span>
                 </button>
               )}
             </div>
@@ -443,7 +438,7 @@ export function MarkdownPane({
               className={styles.stateCardSubtleLink}
               onClick={onRunOcrAndTranslate}
             >
-              若公式提取残缺或为扫描版，改用 Gemini 视觉公式 OCR 并翻译
+              扫描版或乱码页？点此识别并翻译
             </button>
           </div>
         ) : (

@@ -11,7 +11,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { SourceBlock } from '@/services/layoutAnalysisEngine';
 import { findContiguousItemsForSentence, textItemToRect } from '@/services/alignmentEngine';
-import { ClipItem } from '@/lib/db';
+import { ClipItem, ReaderLayoutMode } from '@/lib/db';
 
 // Initialize PDF.js worker
 if (!pdfjs.GlobalWorkerOptions.workerSrc) {
@@ -26,7 +26,7 @@ export interface PdfPaneProps {
   leftPaneRef: React.RefObject<HTMLDivElement | null>;
   pdfWrapperRef: React.RefObject<HTMLDivElement | null>;
   leftPaneWidth: number;
-  isImmersive: boolean;
+  layoutMode: ReaderLayoutMode;
   pdfRenderWidth: number;
   zoomScale: number;
   onZoomIn: () => void;
@@ -51,7 +51,7 @@ export function PdfPane({
   leftPaneRef,
   pdfWrapperRef,
   leftPaneWidth,
-  isImmersive,
+  layoutMode,
   pdfRenderWidth,
   zoomScale,
   onZoomIn,
@@ -135,13 +135,20 @@ export function PdfPane({
 
   const zoomPercent = Math.round(zoomScale * 100);
 
+  const isHidden = layoutMode === 'translation';
+  const isFullSource = layoutMode === 'source';
+
   return (
     <div
       ref={leftPaneRef}
-      className={`${styles.leftPane} ${isImmersive ? styles.hiddenPane : ''} ${
+      className={`${styles.leftPane} ${isHidden ? styles.hiddenPane : ''} ${
         dimPdfInDark ? 'pdf-night-dim' : ''
       }`}
-      style={{ flexBasis: `calc(${leftPaneWidth}% - 3px)`, flexGrow: 0, flexShrink: 0 }}
+      style={{
+        flexBasis: isFullSource ? '100%' : `calc(${leftPaneWidth}% - 3px)`,
+        flexGrow: isFullSource ? 1 : 0,
+        flexShrink: 0,
+      }}
     >
       <div
         className={styles.pdfWrapper}

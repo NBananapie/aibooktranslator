@@ -17,7 +17,7 @@ import httpx
 import pymupdf
 from fastapi import HTTPException, status
 
-from app.models import PageRecord, TocItem
+from app.models import DocCategory, PageRecord, TocItem
 
 _ARXIV_ID_RE = re.compile(
     r"(?:arxiv\.org/(?:abs|pdf)/|^arxiv:|^)(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?$",
@@ -29,6 +29,7 @@ _ARXIV_ID_RE = re.compile(
 class ParsedPdfBundle:
     fingerprint: str
     title: str
+    doc_category: DocCategory
     authors: list[str]
     total_pages: int
     toc: list[TocItem]
@@ -100,6 +101,42 @@ def _extract_ordered_page_text(page: pymupdf.Page) -> str:
     return "\n\n".join(b[4] for b in all_sorted)
 
 
+def detect_document_category(pages: list[PageRecord], source_url: str = "") -> DocCategory:
+    """根据前几页文本特征轻量识别读物类型（中文书 / 外文书 / 学术文献）。"""
+    if "arxiv.org" in source_url.lower():
+        return "academic_paper"
+
+    sample = "\n".join(p.sourceText for p in pages[:5] if p.sourceText)[:8000]
+    if not sample.strip():
+        return "english_book"
+
+    cjk_chars = len(re.findall(r"[\u4e00-\u9fff]", sample))
+    latin_letters = len(re.findall(r"[A-Za-z]", sample))
+    if cjk_chars >= 40 and cjk_chars >= latin_letters * 0.28:
+        # 中文学术论文若同时出现摘要/参考文献特征也可识别，但默认作为中文读物直接开启原文模式体验更佳
+        return "chinese_book"
+
+    lower = sample.lower()
+    academic_signals = sum(
+        1
+        for kw in (
+            "abstract",
+            "introduction",
+            "references",
+            "arxiv:",
+            "doi:",
+            "et al.",
+            "proceedings",
+            "university",
+            "theorem",
+        )
+        if kw in lower
+    )
+    if academic_signals >= 3:
+        return "academic_paper"
+    return "english_book"
+
+
 def _parse_pdf_sync(pdf_bytes: bytes, fallback_filename: str) -> ParsedPdfBundle:
     if not pdf_bytes.startswith(b"%PDF-"):
         raise HTTPException(
@@ -156,7 +193,8 @@ def _parse_pdf_sync(pdf_bytes: bytes, fallback_filename: str) -> ParsedPdfBundle
 
     return ParsedPdfBundle(
         fingerprint=fingerprint,
-        title=title or "未命名学术文献",
+        title=title or "未命名读物",
+        doc_category=detect_document_category(pages),
         authors=authors,
         total_pages=total_pages,
         toc=toc_items,

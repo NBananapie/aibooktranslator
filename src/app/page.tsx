@@ -27,7 +27,7 @@ import styles from './page.module.css';
 import {
   Sun,
   Moon,
-  Settings as SettingsIcon,
+  Sparkles,
   Upload,
   Pencil,
   Trash2,
@@ -37,13 +37,12 @@ import {
   Search,
   Link2,
   Plus,
-  ShieldCheck,
   RefreshCw,
   Tag,
 } from 'lucide-react';
 
 const STATUS_TABS: { value: ReadingStatus | 'all'; label: string }[] = [
-  { value: 'all', label: '全部文献' },
+  { value: 'all', label: '全部' },
   { value: 'unread', label: '待读' },
   { value: 'reading', label: '在读' },
   { value: 'archived', label: '已归档' },
@@ -89,13 +88,13 @@ function renderBreakableTitle(title: string): React.ReactNode {
 
 export default function Home() {
   const router = useRouter();
-  const { userProfile, profileError, settings, theme, toggleTheme } = useAppContext();
+  const { activeModelShortLabel, profileError, theme, toggleTheme } = useAppContext();
   const { showToast } = useToast();
 
   const [papers, setPapers] = useState<PaperDto[]>([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState<boolean>(true);
   const [isUploading, setIsUploading] = useState<boolean>(false);
-  const [arxivInput, setArxivInput] = useState<string>('');
+  const [urlInput, setUrlInput] = useState<string>('');
   const [isImportingUrl, setIsImportingUrl] = useState<boolean>(false);
 
   const [statusFilter, setStatusFilter] = useState<ReadingStatus | 'all'>('all');
@@ -128,7 +127,6 @@ export default function Home() {
       });
       setPapers(remoteList);
 
-      // 将最新元数据同步至本地缓存库以便阅读器秒开
       const cachedList = await getAllCachedPapers();
       const cacheMap = new Map<string, CachedPaperRecord>(cachedList.map(c => [c.id, c]));
       await Promise.all(
@@ -137,7 +135,7 @@ export default function Home() {
         )
       );
     } catch (err) {
-      console.error('Failed to load papers', err);
+      console.error('Failed to load shelf', err);
       const fallback = await getAllCachedPapers().catch(() => []);
       if (fallback.length > 0) setPapers(fallback);
     } finally {
@@ -177,7 +175,7 @@ export default function Home() {
 
   const handleFileUpload = async (file: File) => {
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      showToast('请选择标准的 PDF 文献文件', 'warning');
+      showToast('请选择 PDF 文件', 'warning');
       return;
     }
 
@@ -189,29 +187,27 @@ export default function Home() {
       ]);
       await saveCachedPaper(mergeDtoIntoCachedPaper(dto));
       await saveCachedPdf(dto.id, arrayBuffer, dto.fingerprint);
-      showToast('文献已存入私有云并完成全文索引', 'success');
       openReader(dto.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '上传文献失败', 'error');
+      showToast(err instanceof Error ? err.message : '导入失败', 'error');
     } finally {
       setIsUploading(false);
     }
   };
 
-  const handleArxivOrUrlImport = async (e?: React.FormEvent) => {
+  const handleUrlImport = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const raw = arxivInput.trim();
+    const raw = urlInput.trim();
     if (!raw || isImportingUrl) return;
 
     setIsImportingUrl(true);
     try {
       const dto = await importPaperByUrlOrArxiv(raw, selectedTag ? [selectedTag] : []);
       await saveCachedPaper(mergeDtoIntoCachedPaper(dto));
-      setArxivInput('');
-      showToast(`已导入《${dto.title}》并建立全文目录索引`, 'success');
+      setUrlInput('');
       openReader(dto.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导入远程文献失败', 'error');
+      showToast(err instanceof Error ? err.message : '链接导入失败', 'error');
     } finally {
       setIsImportingUrl(false);
     }
@@ -254,9 +250,9 @@ export default function Home() {
       await deleteCachedPaper(id);
       setConfirmDeleteId(null);
       setPapers(prev => prev.filter(p => p.id !== id));
-      showToast('已从云端与本机缓存彻底移除该文献');
+      showToast('已从书架移除');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '删除文献失败', 'error');
+      showToast(err instanceof Error ? err.message : '删除失败', 'error');
     }
   };
 
@@ -277,9 +273,8 @@ export default function Home() {
       const updated = await patchPaperMeta(id, { title: editingCardName.trim() });
       setPapers(prev => prev.map(p => (p.id === id ? updated : p)));
       setEditingCardId(null);
-      showToast('文献标题已同步更新', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '更新标题失败', 'error');
+      showToast(err instanceof Error ? err.message : '重命名失败', 'error');
     }
   };
 
@@ -296,7 +291,7 @@ export default function Home() {
           ? prev.filter(p => p.id !== item.id)
           : prev.map(p => (p.id === item.id ? updated : p))
       );
-      showToast(`已标记为「${STATUS_LABELS[nextStatus]}」`, 'info');
+      showToast(`已设为「${STATUS_LABELS[nextStatus]}」`, 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '更新状态失败', 'error');
     }
@@ -343,6 +338,8 @@ export default function Home() {
     >
       <input
         ref={fileInputRef}
+        name="pdfUpload"
+        aria-label="上传 PDF 文件"
         type="file"
         accept="application/pdf,.pdf"
         onChange={handleFileInput}
@@ -353,53 +350,36 @@ export default function Home() {
         <div className={styles.globalDropOverlay}>
           <div className={styles.globalDropCard}>
             <Upload size={26} />
-            <span>松开鼠标，立即上传 PDF 至私有云文献库</span>
+            <span>松开鼠标导入书架</span>
           </div>
         </div>
       )}
 
-      {/* 文献库顶栏 */}
+      {/* 极简书架顶栏 */}
       <header className={styles.homeHeader}>
         <div className={styles.brand}>
           <span className={styles.brandMark}>阅译</span>
-          <span className={styles.brandDivider}>/</span>
-          <span className={styles.brandSub}>私有学术文献研读工作台</span>
         </div>
 
         <div className={styles.controls}>
-          {userProfile ? (
-            <div
-              className={styles.accountPill}
-              title={`已通过私有访问验证 · 当前默认模型档位: ${
-                settings.modelTier === 'deep'
-                  ? userProfile.models.deep
-                  : userProfile.models.fast
-              }`}
-            >
-              <ShieldCheck size={13} style={{ color: 'var(--accent-emerald)' }} />
-              <span>{userProfile.email}</span>
-              <span className={styles.onlineDot} />
-            </div>
-          ) : profileError ? (
-            <span className={styles.statusInlineError}>{profileError}</span>
-          ) : null}
+          {profileError && <span className={styles.statusInlineError}>{profileError}</span>}
 
           <button
             type="button"
             className={styles.headerBtn}
             onClick={() => setIsSettingsOpen(true)}
-            title="切换默认模型档位与 Gemini Live 音色"
+            title="模型与阅读设置"
           >
-            <SettingsIcon size={14} />
-            <span>{settings.modelTier === 'deep' ? '精研 Carbon' : '快读 Helium'}</span>
+            <Sparkles size={13} style={{ color: 'var(--primary)' }} />
+            <span>{activeModelShortLabel}</span>
           </button>
 
           <button
             type="button"
             className={styles.headerIconSquareBtn}
             onClick={toggleTheme}
-            aria-label={theme === 'dark' ? '切换为暖白纸感模式' : '切换为深色夜间模式'}
-            title={theme === 'dark' ? '切换为暖白纸感模式' : '切换为深色夜间模式'}
+            aria-label={theme === 'dark' ? '切换浅色模式' : '切换夜间模式'}
+            title={theme === 'dark' ? '切换浅色模式' : '切换夜间模式'}
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           </button>
@@ -407,15 +387,16 @@ export default function Home() {
       </header>
 
       <main className={styles.homeMain}>
-        {/* 顶部导入与跨书库检索栏 */}
-        <form className={styles.arxivImportBar} onSubmit={handleArxivOrUrlImport}>
+        <form className={styles.arxivImportBar} onSubmit={handleUrlImport}>
           <div className={styles.arxivInputWrap}>
             <Link2 size={14} className={styles.inputPrefixIcon} />
             <input
+              name="importUrl"
+              aria-label="粘贴 PDF 链接或 ArXiv 编号"
               type="text"
-              value={arxivInput}
-              onChange={e => setArxivInput(e.target.value)}
-              placeholder="粘贴 ArXiv 编号（如 1706.03762）、arxiv.org/abs/... 或论文 PDF 链接一键入库"
+              value={urlInput}
+              onChange={e => setUrlInput(e.target.value)}
+              placeholder="粘贴 PDF 链接或 ArXiv 编号..."
               className={styles.arxivInput}
               disabled={isImportingUrl}
             />
@@ -423,9 +404,9 @@ export default function Home() {
           <button
             type="submit"
             className={styles.btnSecondary}
-            disabled={!arxivInput.trim() || isImportingUrl}
+            disabled={!urlInput.trim() || isImportingUrl}
           >
-            <span>{isImportingUrl ? '拉取解析中...' : '链接入库'}</span>
+            <span>{isImportingUrl ? '导入中...' : '链接导入'}</span>
           </button>
           {!showEmptyWelcome && (
             <button
@@ -435,7 +416,7 @@ export default function Home() {
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={14} />
-              <span>{isUploading ? '上传索引中...' : '上传本地 PDF'}</span>
+              <span>{isUploading ? '导入中...' : '导入 PDF'}</span>
             </button>
           )}
         </form>
@@ -448,10 +429,8 @@ export default function Home() {
             <div className={styles.uploadHeroIcon}>
               <BookOpen size={26} />
             </div>
-            <h2 className={styles.uploadHeroTitle}>导入第一篇学术论文或专著 PDF</h2>
-            <p className={styles.uploadHeroDesc}>
-              上传或通过上方 ArXiv 链接导入后，系统自动存入私有 GCS 桶并提取全文目录索引，支持双栏公式精译、ADK 多会话精读、Gemini Live 1 语音看图讨论及多端秒级同步。
-            </p>
+            <h2 className={styles.uploadHeroTitle}>导入书籍或文献</h2>
+            <p className={styles.uploadHeroDesc}>拖入 PDF 文件即可跨设备随时续读</p>
             <button
               type="button"
               className={styles.btn}
@@ -461,17 +440,13 @@ export default function Home() {
               }}
             >
               <Upload size={14} />
-              <span>选择本地 PDF 文献</span>
+              <span>选择 PDF 文件</span>
             </button>
-            <span className={styles.uploadHeroFootnote}>
-              亦可直接将 PDF 拖拽至窗口任意位置
-            </span>
           </div>
         ) : (
           <>
-            {/* 筛选与全文搜索工具栏 */}
             <div className={styles.libraryControlsBar}>
-              <div className={styles.statusFilterTabs} role="tablist">
+              <div className={styles.statusFilterTabs} role="tablist" aria-label="阅读状态筛选">
                 {STATUS_TABS.map(tab => (
                   <button
                     key={tab.value}
@@ -492,10 +467,12 @@ export default function Home() {
                 <div className={styles.librarySearchWrap}>
                   <Search size={13} className={styles.inputPrefixIcon} />
                   <input
+                    name="shelfSearch"
+                    aria-label="搜索书架与正文"
                     type="text"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="检索标题、作者、摘要或文献全文..."
+                    placeholder="搜索书名、作者或正文..."
                     className={styles.librarySearchInput}
                   />
                   {searchQuery && (
@@ -514,7 +491,8 @@ export default function Home() {
                   type="button"
                   className={styles.headerIconSquareBtn}
                   onClick={loadLibrary}
-                  title="刷新云端文献库"
+                  aria-label="刷新书架"
+                  title="刷新书架"
                   disabled={isLoadingLibrary}
                 >
                   <RefreshCw size={14} className={isLoadingLibrary ? styles.spinAnim : ''} />
@@ -551,9 +529,7 @@ export default function Home() {
 
             {papers.length === 0 ? (
               <div className={styles.emptyFilterState}>
-                {isLoadingLibrary
-                  ? '正在同步私有云端文献库...'
-                  : '当前筛选或搜索条件下暂无匹配文献'}
+                {isLoadingLibrary ? '正在载入书架...' : '暂无匹配读物'}
               </div>
             ) : (
               <div className={styles.booksGrid}>
@@ -590,6 +566,8 @@ export default function Home() {
                               onClick={e => e.stopPropagation()}
                             >
                               <input
+                                name="renameCard"
+                                aria-label="修改名称"
                                 type="text"
                                 value={editingCardName}
                                 onChange={e => setEditingCardName(e.target.value)}
@@ -604,7 +582,7 @@ export default function Home() {
                                 type="button"
                                 className={styles.iconBtn}
                                 onClick={e => saveCardName(e, item.id)}
-                                title="保存"
+                                aria-label="保存名称"
                               >
                                 <Check size={13} />
                               </button>
@@ -615,7 +593,7 @@ export default function Home() {
                                   e.stopPropagation();
                                   setEditingCardId(null);
                                 }}
-                                title="取消"
+                                aria-label="取消"
                               >
                                 <X size={13} />
                               </button>
@@ -627,7 +605,9 @@ export default function Home() {
                               </h3>
 
                               <div
-                                className={styles.bookCardActions}
+                                className={`${styles.bookCardActions} ${
+                                  confirmDeleteId === item.id ? styles.bookCardActionsVisible : ''
+                                }`}
                                 onClick={e => e.stopPropagation()}
                               >
                                 {confirmDeleteId === item.id ? (
@@ -637,7 +617,7 @@ export default function Home() {
                                       className={styles.inlineConfirmDanger}
                                       onClick={e => confirmDeletePaper(e, item.id)}
                                     >
-                                      确认删除
+                                      删除
                                     </button>
                                     <button
                                       type="button"
@@ -649,21 +629,12 @@ export default function Home() {
                                   </div>
                                 ) : (
                                   <>
-                                    <select
-                                      value={item.readingStatus}
-                                      onChange={e => handleChangeStatus(e, item)}
-                                      className={styles.paperStatusSelect}
-                                      aria-label="切换阅读状态"
-                                    >
-                                      <option value="unread">待读</option>
-                                      <option value="reading">在读</option>
-                                      <option value="archived">已归档</option>
-                                    </select>
                                     <button
                                       type="button"
                                       className={styles.iconBtn}
                                       onClick={e => startEditingCard(e, item)}
-                                      title="编辑标题"
+                                      aria-label="重命名"
+                                      title="重命名"
                                     >
                                       <Pencil size={13} />
                                     </button>
@@ -671,7 +642,8 @@ export default function Home() {
                                       type="button"
                                       className={styles.deleteBtn}
                                       onClick={() => setConfirmDeleteId(item.id)}
-                                      title="从云端文献库删除"
+                                      aria-label="移除读物"
+                                      title="移除"
                                     >
                                       <Trash2 size={13} />
                                     </button>
@@ -685,7 +657,7 @@ export default function Home() {
                         {item.authors && item.authors.length > 0 && (
                           <div className={styles.paperAuthorsLine}>
                             {item.authors.slice(0, 4).join(', ')}
-                            {item.authors.length > 4 ? ' et al.' : ''}
+                            {item.authors.length > 4 ? ' 等' : ''}
                           </div>
                         )}
 
@@ -709,6 +681,8 @@ export default function Home() {
 
                           {addingTagPaperId === item.id ? (
                             <input
+                              name="newTag"
+                              aria-label="输入新标签"
                               type="text"
                               value={newTagDraft}
                               onChange={e => setNewTagDraft(e.target.value)}
@@ -720,7 +694,7 @@ export default function Home() {
                                   setNewTagDraft('');
                                 }
                               }}
-                              placeholder="输入标签回车"
+                              placeholder="新标签"
                               className={styles.newTagInlineInput}
                               autoFocus
                             />
@@ -742,13 +716,17 @@ export default function Home() {
                         <div className={styles.bookCardBody}>
                           <ProgressRing percent={readPercent} size={40} strokeWidth={3.2} />
                           <div className={styles.bookStatsCol}>
-                            <div className={styles.bookMetaLine}>
+                            <div className={styles.bookMetaLine} style={{ fontVariantNumeric: 'tabular-nums' }}>
                               <span>
-                                读至第 <strong>{currentPage}</strong>
+                                第 <strong>{currentPage}</strong>
                                 {total > 0 ? ` / ${total}` : ''} 页
                               </span>
-                              <span className={styles.metaDot}>·</span>
-                              <span>已译 {translatedCount} 页</span>
+                              {translatedCount > 0 && (
+                                <>
+                                  <span className={styles.metaDot}>·</span>
+                                  <span>已译 {translatedCount} 页</span>
+                                </>
+                              )}
                               {item.clipCount > 0 && (
                                 <>
                                   <span className={styles.metaDot}>·</span>
@@ -757,7 +735,19 @@ export default function Home() {
                               )}
                             </div>
                             <div className={styles.bookFooterLine}>
-                              最近同步：{formatTime(item.lastReadTime || item.updatedAt)}
+                              <span>{formatTime(item.lastReadTime || item.updatedAt)}</span>
+                              <select
+                                name={`status-${item.id}`}
+                                value={item.readingStatus}
+                                onClick={e => e.stopPropagation()}
+                                onChange={e => handleChangeStatus(e, item)}
+                                className={styles.paperStatusSelect}
+                                aria-label="阅读状态"
+                              >
+                                <option value="unread">待读</option>
+                                <option value="reading">在读</option>
+                                <option value="archived">已归档</option>
+                              </select>
                             </div>
                           </div>
                         </div>

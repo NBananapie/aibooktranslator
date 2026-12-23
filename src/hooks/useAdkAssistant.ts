@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { ModelTier } from '@/lib/db';
+import { LlmProviderType, ThinkingLevelType } from '@/lib/db';
 import {
   ChatMessageView,
   createPaperSession,
@@ -15,25 +15,26 @@ import {
 
 export interface UseAdkAssistantOptions {
   paperId: string | null;
-  modelTier: ModelTier;
+  provider: LlmProviderType;
+  model: string;
+  thinkingLevel: ThinkingLevelType;
   onUiAction?: (action: UiAction) => void;
 }
 
 export const TOOL_DISPLAY_LABELS: Record<string, string> = {
-  get_paper_metadata_and_toc: '读取文献目录与元数据',
-  search_paper_pages: '检索本文献全篇页面',
-  read_specific_pages: '跨页调阅原文与译文',
-  search_user_library: '检索个人云端文献库',
-  save_paper_clip: '写入云端书摘与批注',
-  navigate_reader_to_page: '控制阅读器跳转页码',
-  search_arxiv: '检索 ArXiv 预印本库',
-  search_semantic_scholar: '检索 Semantic Scholar 引文图谱',
-  paper_structure_analyst: '深度结构化拆解全文',
-  web_search_specialist: 'Google Search 联网查证',
+  get_paper_metadata_and_toc: '查阅目录',
+  search_paper_pages: '检索全书',
+  read_specific_pages: '跨页调阅',
+  search_user_library: '检索书架',
+  save_paper_clip: '记入书摘',
+  navigate_reader_to_page: '跳转书页',
+  search_arxiv: '查证 ArXiv',
+  search_semantic_scholar: '查证引文',
+  web_search_specialist: '联网查证',
 };
 
 export function useAdkAssistant(options: UseAdkAssistantOptions) {
-  const { paperId, modelTier, onUiAction } = options;
+  const { paperId, provider, model, thinkingLevel, onUiAction } = options;
 
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
@@ -129,7 +130,7 @@ export function useAdkAssistant(options: UseAdkAssistantOptions) {
   );
 
   const startNewSession = useCallback(
-    async (title = '新建文献研读对话'): Promise<string | null> => {
+    async (title = '新对话'): Promise<string | null> => {
       if (!paperId) return null;
       abortRef.current?.abort();
       setIsStreaming(false);
@@ -225,7 +226,9 @@ export function useAdkAssistant(options: UseAdkAssistantOptions) {
             selectedText: params.selectedText,
             selectedPage: params.selectedPage,
             pageImageBase64: params.pageImageBase64,
-            modelTier,
+            provider,
+            model,
+            thinkingLevel,
             signal: controller.signal,
           },
           {
@@ -285,7 +288,7 @@ export function useAdkAssistant(options: UseAdkAssistantOptions) {
         }
       }
     },
-    [paperId, isStreaming, inputValue, activeSessionId, modelTier]
+    [paperId, isStreaming, inputValue, activeSessionId, provider, model, thinkingLevel]
   );
 
   return {

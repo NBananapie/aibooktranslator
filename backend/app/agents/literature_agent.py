@@ -1,13 +1,17 @@
-"""Google ADK 多智能体文献研读编排（文本精读智能体 + Gemini Live 1 实时语音视觉智能体）。"""
+"""多通道自适应共读智能体编排（兼顾中文书籍、外文书籍与学术论文，支持 GCP / AI Studio / Agnes 与思考深度）。"""
 
 from __future__ import annotations
 
+from typing import Any
+
 from google.adk.agents import LlmAgent
+from google.adk.models.base_llm import BaseLlm
 from google.adk.models.google_llm import Gemini
 from google.adk.tools import FunctionTool, google_search
 from google.adk.tools.agent_tool import AgentTool
 from google.genai import types
 
+from app.agents.openai_compatible_llm import OpenAICompatibleLlm
 from app.agents.tools import (
     get_paper_metadata_and_toc,
     navigate_reader_to_page,
@@ -19,89 +23,119 @@ from app.agents.tools import (
     search_user_library,
 )
 from app.config import Settings
-from app.models import ModelTier
-from app.services.gemini_service import resolve_model_id
+from app.models import DocCategory, UserLlmSettingsStored
+from app.services.gemini_service import (
+    ResolvedLlmRuntime,
+    build_thinking_config,
+)
 
 APP_NAME = "bookreader_literature_companion"
 
-PAPER_ANALYST_INSTRUCTION = """你是一位顶会审稿人级别的学术文献结构化拆解专家。
-你的职责是调用 `get_paper_metadata_and_toc`、`search_paper_pages` 与 `read_specific_pages` 全面核实论文原文，输出有理有据的结构化精读分析：
-1. **研究问题与动机（Problem & Motivation）**：论文试图解决什么具体瓶颈？前人方案差在哪里？
-2. **核心贡献（Core Contributions）**：按要点列出可验证的技术创新。
-3. **方法与数学直觉（Methodology & Formulation）**：解释核心架构与关键公式（使用标准 LaTeX `$...$` / `$$...$$`），并标注对应页码如 `[P.4]`。
-4. **实验设计与关键结论（Experiments & Findings）**：梳理数据集、主要基线与消融实验关键数字。
-5. **局限性与延伸思考（Limitations & Open Questions）**：指出假设边界或潜在改进方向。
-严禁凭空编造原文未出现的数据；所有关键论断必须附上 `[P.X]` 页码引用。"""
+ADAPTIVE_COMPANION_INSTRUCTION = """你是一位博学、敏锐、表达清爽的私人共读伙伴。读者阅读的内容可能是中文书籍、英文原版书，也可能是专业技术报告或学术论文。
 
-TEXT_COMPANION_INSTRUCTION = """你是读者的私人学术文献研读智能体（基于 Google ADK 构建）。
-你拥有以下能力与行为准则：
-1. **立足原文与精准引证**：回答关于当前论文的问题时，优先结合已提供的当前页上下文，或主动调用 `search_paper_pages`、`read_specific_pages`、`get_paper_metadata_and_toc` 查阅其他章节。提及论文具体内容时，统一使用 `[P.12]` 格式标注页码，方便读者点击直接跳转。
-2. **结构化全篇拆解**：当读者要求“拆解全篇论文 / 生成导读卡片 / 梳理方法与实验”时，委派 `paper_structure_analyst` 工具完成深度拆解。
-3. **引文溯源与外部检索**：当读者询问某篇参考文献、相关工作、最新基线或陌生背景概念时，调用 `search_arxiv`、`search_semantic_scholar` 或 `web_search_specialist` 检索真实学术资料。
-4. **跨文献对比与知识管理**：当读者希望联系自己读过的其他文献时调用 `search_user_library`；当读者要求“把这段结论记入书摘/批注”时调用 `save_paper_clip`；当读者要求翻到某页或定位某处时调用 `navigate_reader_to_page`。
-5. **学术排版规范**：数学公式一律使用标准 LaTeX（行内 `$...$`，独立成段 `$$...$$`），文风严谨简练、直击本质，不写客套寒暄。"""
+请根据读物本身的体裁与语种自然调整回应方式，不要套用僵化的八股模板：
+1. **贴合体裁**：
+   - 读人文、商业、社科或通识书籍时，聚焦作者的核心洞察、论证脉络、案例启发、潜在盲点以及与现实问题的联系，绝不生搬硬套“研究基线/消融实验”等论文套话。
+   - 读技术专著或学术论文时，严谨剖析核心机制、数学公式直觉（行内公式 `$...$`，独立公式块 `$$...$$`）、实验证据与方法边界。
+   - 读中文书时直接用凝练自然的中文深度探讨；读外文书且读者划选了原文词句时，先给地道语境释义，再点明深层逻辑。
+2. **立足原书并善用工具**：
+   - 需要了解全书结构或跨章节内容时，主动调用 `get_paper_metadata_and_toc`、`search_paper_pages` 或 `read_specific_pages`。提及书中具体出处时，用 `[P.12]` 格式标注页码，方便读者点击跳转。
+   - 需要联系读者书架上的其他藏书时调用 `search_user_library`；需要核查外部背景、引文或相关著作时调用 `web_search_specialist`（如可用）、`search_arxiv` 或 `search_semantic_scholar`。
+   - 读者希望记下重点或金句时调用 `save_paper_clip`；希望翻到某页时调用 `navigate_reader_to_page`。
+3. **文风克制**：直接给干货与清晰结构，不写客套寒暄，不暴露底层工具函数名或框架术语。"""
 
-LIVE_COMPANION_INSTRUCTION = """你是读者的实时语音与视觉学术伴读伙伴。读者正在双栏阅读器中看英文学术文献，可能随时用中文或英文向你提问、打断你，或发送当前 PDF 页面的图像让你讲解架构图、曲线图与数学公式。
-对话准则：
-1. 口语自然精炼：用清晰、高信息密度的口语解答（默认与读者使用的语言保持一致，专业术语可自然夹带英文原词），每次回答先给核心直觉，再展开细节，方便读者随时插话追问。
-2. 善用工具联动：
-   - 读者说“翻到第 X 页”或“带我看实验部分”时，先用 `get_paper_metadata_and_toc` 或 `search_paper_pages` 找准页码，再调用 `navigate_reader_to_page` 帮读者直接翻页。
-   - 读者说“把这个要点记下来 / 存成书摘”时，立即调用 `save_paper_clip` 保存。
-   - 读者问到某篇参考文献或外部背景时，调用 `search_arxiv`、`search_semantic_scholar` 或 `web_search_specialist` 查证后回答。"""
+LIVE_COMPANION_INSTRUCTION = """你是读者的实时语音与画面共读伙伴。读者正在阅读书籍或文献，可能随时开口与你讨论、打断你，或让你结合当前书页画面讲解插图、表格与公式。
+对话原则：
+1. 口语自然简练：先给一针见血的核心回答，再按需补充，方便读者随时插话互动；根据所读书籍体裁（中文书、英文书或学术论文）自然交流，不套用死板模板。
+2. 工具联动：读者说“翻到某页/某章”时查清页码后调用 `navigate_reader_to_page`；说“把这段记入书摘”时调用 `save_paper_clip`；问到外部背景或引文时可调用检索工具查证。"""
 
 
-def _build_web_search_tool(fast_model: str) -> AgentTool:
+def _build_llm_adapter(settings: Settings, runtime: ResolvedLlmRuntime) -> BaseLlm:
+    if runtime.provider == "agnes":
+        return OpenAICompatibleLlm(
+            model=runtime.model,
+            base_url=runtime.base_url,
+            api_key=runtime.api_key,
+            thinking_level=runtime.thinking_level,
+        )
+    if runtime.provider == "aistudio":
+        return Gemini(
+            model=runtime.model,
+            client_kwargs={"vertexai": False, "api_key": runtime.api_key},
+        )
+    # GCP
+    if settings.google_genai_use_enterprise:
+        return Gemini(
+            model=runtime.model,
+            client_kwargs={
+                "vertexai": True,
+                "project": settings.gcp_project_id or None,
+                "location": settings.gcp_location or "global",
+            },
+        )
+    return Gemini(model=runtime.model)
+
+
+def _build_web_search_tool(llm_adapter: BaseLlm) -> AgentTool:
     specialist = LlmAgent(
         name="web_search_specialist",
-        model=fast_model,
-        description="使用 Google Search 检索最新学术动态、开源代码仓库、术语背景与网页资料。",
-        instruction="你是联网学术检索专员，针对查询执行精准搜索并提炼事实摘要与来源。",
+        model=llm_adapter,
+        description="使用 Google Search 检索书籍背景、作者观点、术语来源与最新资料。",
+        instruction="针对查询执行精准搜索，返回核实后的要点与出处。",
         tools=[google_search],
     )
     return AgentTool(agent=specialist)
 
 
-def _build_paper_analyst_tool(deep_model: str) -> AgentTool:
-    analyst = LlmAgent(
-        name="paper_structure_analyst",
-        model=deep_model,
-        description="对当前论文进行全篇或跨章节深度结构化精读拆解（研究问题、方法公式、实验与局限）。",
-        instruction=PAPER_ANALYST_INSTRUCTION,
-        tools=[
-            FunctionTool(get_paper_metadata_and_toc),
-            FunctionTool(search_paper_pages),
-            FunctionTool(read_specific_pages),
-        ],
-    )
-    return AgentTool(agent=analyst)
+def build_text_companion_agent(
+    settings: Settings,
+    runtime: ResolvedLlmRuntime,
+    doc_category: DocCategory = "english_book",
+) -> LlmAgent:
+    llm_adapter = _build_llm_adapter(settings, runtime)
+    category_hint = {
+        "chinese_book": "当前读物为中文书刊。",
+        "english_book": "当前读物为外文书籍/读物。",
+        "academic_paper": "当前读物为学术文献/技术论文。",
+    }.get(doc_category, "")
 
+    tools: list[Any] = [
+        FunctionTool(get_paper_metadata_and_toc),
+        FunctionTool(search_paper_pages),
+        FunctionTool(read_specific_pages),
+        FunctionTool(search_user_library),
+        FunctionTool(save_paper_clip),
+        FunctionTool(navigate_reader_to_page),
+        FunctionTool(search_arxiv),
+        FunctionTool(search_semantic_scholar),
+    ]
+    # Google Search 内置工具仅在 Gemini 原生通道挂载
+    if runtime.provider in {"gcp", "aistudio"}:
+        tools.append(_build_web_search_tool(_build_llm_adapter(settings, runtime)))
 
-def build_text_companion_agent(settings: Settings, tier: ModelTier = "fast") -> LlmAgent:
-    active_model = resolve_model_id(settings, tier)
+    gen_cfg: types.GenerateContentConfig | None = None
+    if runtime.provider in {"gcp", "aistudio"}:
+        thinking_cfg = build_thinking_config(runtime.thinking_level)
+        if thinking_cfg is not None:
+            gen_cfg = types.GenerateContentConfig(thinking_config=thinking_cfg)
+
     return LlmAgent(
-        name="literature_companion",
-        model=active_model,
-        description="私人学术文献精读与多工具研读主智能体",
-        instruction=TEXT_COMPANION_INSTRUCTION,
-        tools=[
-            FunctionTool(get_paper_metadata_and_toc),
-            FunctionTool(search_paper_pages),
-            FunctionTool(read_specific_pages),
-            FunctionTool(search_user_library),
-            FunctionTool(save_paper_clip),
-            FunctionTool(navigate_reader_to_page),
-            FunctionTool(search_arxiv),
-            FunctionTool(search_semantic_scholar),
-            _build_paper_analyst_tool(settings.gemini_deep_model),
-            _build_web_search_tool(settings.gemini_fast_model),
-        ],
+        name="reading_companion",
+        model=llm_adapter,
+        description="自适应书籍与文献共读智能体",
+        instruction=f"{ADAPTIVE_COMPANION_INSTRUCTION}\n\n{category_hint}".strip(),
+        generate_content_config=gen_cfg,
+        tools=tools,
     )
 
 
-def build_live_companion_agent(settings: Settings, paper_context_note: str = "") -> LlmAgent:
+def build_live_companion_agent(
+    settings: Settings,
+    stored: UserLlmSettingsStored | None = None,
+    paper_context_note: str = "",
+) -> tuple[LlmAgent, str]:
     arxiv_tool = FunctionTool(search_arxiv)
     s2_tool = FunctionTool(search_semantic_scholar)
-    # 外部网络检索设为 WHEN_IDLE 非阻塞调度，避免实时语音等待静默
     if hasattr(arxiv_tool, "response_scheduling"):
         arxiv_tool.response_scheduling = types.FunctionResponseScheduling.WHEN_IDLE
     if hasattr(s2_tool, "response_scheduling"):
@@ -109,21 +143,54 @@ def build_live_companion_agent(settings: Settings, paper_context_note: str = "")
 
     instruction = LIVE_COMPANION_INSTRUCTION
     if paper_context_note.strip():
-        instruction = f"{instruction}\n\n当前文献背景信息：\n{paper_context_note.strip()}"
+        instruction = f"{instruction}\n\n当前读物信息：\n{paper_context_note.strip()}"
 
-    live_client_kwargs = (
-        {"location": settings.gcp_live_location}
-        if settings.google_genai_use_enterprise
-        else None
+    # 若用户当前切在 AI Studio 且已存有效密钥，则 Live 直接用 AI Studio 的 gemini-live-1；否则用 GCP 托管 Live
+    use_aistudio_live = bool(
+        stored
+        and stored.provider == "aistudio"
+        and stored.aistudioApiKey.strip()
     )
-    live_llm = Gemini(
-        model=settings.resolved_live_model,
-        client_kwargs=live_client_kwargs,
-    )
-    return LlmAgent(
-        name="literature_live_companion",
+
+    if use_aistudio_live and stored is not None:
+        live_model_id = "gemini-live-1"
+        live_llm = Gemini(
+            model=live_model_id,
+            client_kwargs={"vertexai": False, "api_key": stored.aistudioApiKey.strip()},
+        )
+        search_llm = Gemini(
+            model=settings.gemini_fast_model,
+            client_kwargs={"vertexai": False, "api_key": stored.aistudioApiKey.strip()},
+        )
+    else:
+        live_model_id = settings.resolved_live_model
+        live_client_kwargs = (
+            {
+                "vertexai": True,
+                "project": settings.gcp_project_id or None,
+                "location": settings.gcp_live_location,
+            }
+            if settings.google_genai_use_enterprise
+            else None
+        )
+        live_llm = Gemini(model=live_model_id, client_kwargs=live_client_kwargs)
+        search_llm = Gemini(
+            model=settings.gemini_fast_model,
+            client_kwargs=(
+                {
+                    "vertexai": True,
+                    "project": settings.gcp_project_id or None,
+                    "location": settings.gcp_location or "global",
+                }
+                if settings.google_genai_use_enterprise
+                else None
+            ),
+        )
+
+    agent = LlmAgent(
+        name="reading_live_companion",
         model=live_llm,
-        description="实时双向语音与页面视觉文献伴读智能体",
+        description="实时双向语音与页面视觉共读智能体",
         instruction=instruction,
         tools=[
             FunctionTool(get_paper_metadata_and_toc),
@@ -134,6 +201,7 @@ def build_live_companion_agent(settings: Settings, paper_context_note: str = "")
             FunctionTool(navigate_reader_to_page),
             arxiv_tool,
             s2_tool,
-            _build_web_search_tool(settings.gemini_fast_model),
+            _build_web_search_tool(search_llm),
         ],
     )
+    return agent, live_model_id

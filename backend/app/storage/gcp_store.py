@@ -133,6 +133,8 @@ class FirestoreLiteratureRepository:
             raw["title"] = patch.title.strip()
         if patch.filename is not None and patch.filename.strip():
             raw["filename"] = patch.filename.strip()
+        if patch.docCategory is not None:
+            raw["docCategory"] = patch.docCategory
         if patch.tags is not None:
             raw["tags"] = sorted({t.strip() for t in patch.tags if t.strip()})
         if patch.readingStatus is not None:
@@ -460,3 +462,12 @@ class FirestoreLiteratureRepository:
         events_col = self._sessions_col(user_id).document(session_id).collection("events")
         items = [doc.to_dict() or {} async for doc in events_col.order_by("seq").stream()]
         return items
+
+    async def get_user_settings(self, user_id: str) -> dict[str, Any]:
+        snap = await self._user_ref(user_id).collection("profile").document("llm_settings").get()
+        if not snap.exists:
+            return {}
+        return snap.to_dict() or {}
+
+    async def save_user_settings(self, user_id: str, settings_doc: dict[str, Any]) -> None:
+        await self._user_ref(user_id).collection("profile").document("llm_settings").set(settings_doc)

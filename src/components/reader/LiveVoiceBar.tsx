@@ -56,11 +56,11 @@ export function LiveVoiceBar({
           <span className={styles.liveCabinTitle}>
             {isConnected
               ? isMuted
-                ? 'Gemini Live 1 · 已静音'
-                : 'Gemini Live 1 · 实时对谈中（支持随时打断）'
+                ? '语音已静音'
+                : '正在语音共读'
               : isConnecting
-                ? '正在建立 Gemini Live 1 双向连接...'
-                : 'Gemini Live 1 语音与页面视觉伴读'}
+                ? '正在连接语音...'
+                : '实时语音共读'}
           </span>
         </div>
 
@@ -71,7 +71,8 @@ export function LiveVoiceBar({
                 type="button"
                 className={`${styles.liveIconBtn} ${isMuted ? styles.liveIconBtnMuted : ''}`}
                 onClick={onToggleMute}
-                title={isMuted ? '取消静音' : '麦克风静音'}
+                aria-label={isMuted ? '取消静音' : '静音'}
+                title={isMuted ? '取消静音' : '静音'}
               >
                 {isMuted ? <MicOff size={13} /> : <Mic size={13} />}
               </button>
@@ -79,16 +80,16 @@ export function LiveVoiceBar({
                 type="button"
                 className={styles.liveIconBtn}
                 onClick={onSendPageSnapshot}
-                title={`立即向助手发送第 ${pageNumber} 页图表与公式画面`}
+                title={`发送第 ${pageNumber} 页画面`}
               >
                 <Send size={12} />
-                <span>传 P.{pageNumber} 画面</span>
+                <span>P.{pageNumber} 画面</span>
               </button>
               <button
                 type="button"
                 className={styles.liveStopBtn}
                 onClick={onStopLive}
-                title="挂断实时语音会话"
+                title="结束语音"
               >
                 <PhoneOff size={13} />
                 <span>结束</span>
@@ -102,7 +103,7 @@ export function LiveVoiceBar({
               disabled={isConnecting}
             >
               <Radio size={13} />
-              <span>{isConnecting ? '连接中...' : '开启语音研讨'}</span>
+              <span>{isConnecting ? '连接中' : '开始对话'}</span>
             </button>
           )}
         </div>
@@ -111,21 +112,22 @@ export function LiveVoiceBar({
       <div className={styles.liveVisionRow}>
         <label className={styles.liveVisionToggle}>
           <input
+            name="autoSyncVision"
             type="checkbox"
             checked={autoSyncPageVision}
             onChange={e => onChangeAutoSyncVision(e.target.checked)}
           />
           <Eye size={12} />
-          <span>翻页自动同步当前 PDF 画面供讲解图表与公式</span>
+          <span>跟随翻页同步书页画面</span>
         </label>
         {isConnected && lastSyncedVisionPage && (
-          <span className={styles.liveVisionSyncedTag}>已看 P.{lastSyncedVisionPage}</span>
+          <span className={styles.liveVisionSyncedTag}>P.{lastSyncedVisionPage}</span>
         )}
       </div>
 
       {activeLiveTool && (
         <div className={styles.liveToolRunningBar}>
-          <span>正在调用工具：{TOOL_DISPLAY_LABELS[activeLiveTool] || activeLiveTool}</span>
+          <span>{TOOL_DISPLAY_LABELS[activeLiveTool] || activeLiveTool}...</span>
         </div>
       )}
 
@@ -141,7 +143,7 @@ export function LiveVoiceBar({
               }`}
             >
               <span className={styles.liveCaptionSpeaker}>
-                {item.source === 'user' ? '你' : 'Live'}
+                {item.source === 'user' ? '我' : '伴读'}
               </span>
               <span className={styles.liveCaptionContent}>{item.text}</span>
             </div>

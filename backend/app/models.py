@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field
 
 ReadingStatus = Literal["unread", "reading", "archived"]
 ModelTier = Literal["fast", "deep"]
+LlmProviderType = Literal["gcp", "aistudio", "agnes"]
+ThinkingLevelType = Literal["auto", "minimal", "low", "medium", "high"]
+DocCategory = Literal["chinese_book", "english_book", "academic_paper"]
 
 
 class TocItem(BaseModel):
@@ -21,6 +24,7 @@ class PaperRecord(BaseModel):
     fingerprint: str
     title: str
     filename: str
+    docCategory: DocCategory = "english_book"
     authors: list[str] = Field(default_factory=list)
     abstract: str = ""
     sourceUrl: str = ""
@@ -81,9 +85,67 @@ class SessionDetail(SessionSummary):
     messages: list[ChatMessageView] = Field(default_factory=list)
 
 
+class UserLlmSettingsStored(BaseModel):
+    provider: LlmProviderType = "gcp"
+    gcpModel: str = "gemini-helium"
+    aistudioApiKey: str = ""
+    aistudioModel: str = "gemini-helium"
+    agnesApiKey: str = ""
+    agnesBaseUrl: str = "https://apihub.agnes-ai.com/v1"
+    agnesModel: str = "agnes-3.0-flash"
+    thinkingLevel: ThinkingLevelType = "auto"
+    liveVoice: str = "Fola"
+    customPrompt: str = ""
+
+
+class UserLlmSettingsPublic(BaseModel):
+    provider: LlmProviderType = "gcp"
+    gcpModel: str = "gemini-helium"
+    hasAistudioKey: bool = False
+    aistudioKeyHint: str = ""
+    aistudioModel: str = "gemini-helium"
+    hasAgnesKey: bool = False
+    agnesKeyHint: str = ""
+    agnesBaseUrl: str = "https://apihub.agnes-ai.com/v1"
+    agnesModel: str = "agnes-3.0-flash"
+    thinkingLevel: ThinkingLevelType = "auto"
+    liveVoice: str = "Fola"
+    customPrompt: str = ""
+
+
+class UserLlmSettingsUpdate(BaseModel):
+    provider: LlmProviderType | None = None
+    gcpModel: str | None = Field(default=None, max_length=160)
+    aistudioApiKey: str | None = Field(default=None, max_length=512)
+    clearAistudioKey: bool = False
+    aistudioModel: str | None = Field(default=None, max_length=160)
+    agnesApiKey: str | None = Field(default=None, max_length=512)
+    clearAgnesKey: bool = False
+    agnesBaseUrl: str | None = Field(default=None, max_length=512)
+    agnesModel: str | None = Field(default=None, max_length=160)
+    thinkingLevel: ThinkingLevelType | None = None
+    liveVoice: str | None = Field(default=None, max_length=60)
+    customPrompt: str | None = Field(default=None, max_length=8000)
+
+
+class ModelOptionItem(BaseModel):
+    id: str
+    label: str
+    supportsThinking: bool = True
+    badge: str = ""
+
+
+class ModelCatalogResponse(BaseModel):
+    provider: LlmProviderType
+    models: list[ModelOptionItem]
+    source: Literal["live", "preset"]
+    error: str = ""
+
+
 class PaperPatchRequest(BaseModel):
     title: str | None = Field(default=None, max_length=300)
     filename: str | None = Field(default=None, max_length=300)
+    docCategory: DocCategory | None = None
     tags: list[str] | None = None
     readingStatus: ReadingStatus | None = None
     lastReadPage: int | None = Field(default=None, ge=1)
@@ -113,18 +175,24 @@ class TranslatePageRequest(BaseModel):
     previousPageTail: str = Field(default="", max_length=2000)
     targetLanguage: str = Field(default="中文", max_length=40)
     customPrompt: str = Field(default="", max_length=8000)
+    provider: LlmProviderType | None = None
+    model: str | None = Field(default=None, max_length=160)
+    thinkingLevel: ThinkingLevelType | None = None
     modelTier: ModelTier = "fast"
     force: bool = False
 
 
 class OcrPageRequest(BaseModel):
     imageBase64: str | None = Field(default=None, max_length=25_000_000)
+    provider: LlmProviderType | None = None
+    model: str | None = Field(default=None, max_length=160)
+    thinkingLevel: ThinkingLevelType | None = None
     modelTier: ModelTier = "fast"
     translateAfter: bool = False
 
 
 class CreateSessionRequest(BaseModel):
-    title: str = Field(default="新建文献研读对话", max_length=120)
+    title: str = Field(default="新对话", max_length=120)
 
 
 class AgentChatRequest(BaseModel):
@@ -133,6 +201,9 @@ class AgentChatRequest(BaseModel):
     selectedText: str = Field(default="", max_length=6000)
     selectedPage: int | None = None
     pageImageBase64: str | None = Field(default=None, max_length=12_000_000)
+    provider: LlmProviderType | None = None
+    model: str | None = Field(default=None, max_length=160)
+    thinkingLevel: ThinkingLevelType | None = None
     modelTier: ModelTier = "fast"
 
 

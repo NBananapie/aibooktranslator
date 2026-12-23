@@ -42,7 +42,7 @@ class RepositorySessionService(BaseSessionService):
         now_m = int(now_s * 1000)
         clean_state = copy.deepcopy(state) if state else {}
         paper_id = str(clean_state.get("paper_id") or "")
-        title = str(clean_state.get("session_title") or "文献研读对话")
+        title = str(clean_state.get("session_title") or "新对话")
 
         doc = {
             "id": sid,
@@ -168,8 +168,8 @@ class RepositorySessionService(BaseSessionService):
         is_visible_msg = self._extract_visible_text(dumped) != ""
         msg_count = int(doc.get("messageCount") or 0) + (1 if is_visible_msg else 0)
 
-        title = str(doc.get("title") or "文献研读对话")
-        if title in {"文献研读对话", "新建文献研读对话"} and dumped.get("author") == "user":
+        title = str(doc.get("title") or "新对话")
+        if title in {"新对话", "文献研读对话", "新建文献研读对话"} and dumped.get("author") == "user":
             first_txt = self._extract_visible_text(dumped)
             first_line = self._clean_user_display_prompt(first_txt)
             if first_line:
@@ -228,8 +228,8 @@ class RepositorySessionService(BaseSessionService):
                 "createdAt": now_m,
             }
         )
-        title = str(doc.get("title") or "文献研读对话")
-        if title in {"文献研读对话", "新建文献研读对话"} and role == "user":
+        title = str(doc.get("title") or "新对话")
+        if title in {"新对话", "文献研读对话", "新建文献研读对话"} and role == "user":
             title = cleaned[:38]
         doc["voiceMessages"] = voice_msgs
         doc["title"] = title

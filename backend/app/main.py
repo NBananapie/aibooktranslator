@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from app.auth import AuthenticatedUser, get_current_user
 from app.config import Settings, get_settings
 from app.routers import agent, live, papers, translate
+from app.routers import settings as settings_router
 
 
 def create_app() -> FastAPI:
@@ -46,6 +47,7 @@ def create_app() -> FastAPI:
             "defaultVoice": cfg.gemini_live_voice,
         }
 
+    app.include_router(settings_router.router)
     app.include_router(papers.router)
     app.include_router(translate.router)
     app.include_router(agent.router)

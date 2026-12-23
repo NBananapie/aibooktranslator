@@ -138,7 +138,7 @@
   border: 1px solid var(--border-strong);
   background: var(--surface-1);
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -161,7 +161,7 @@
   border: 1px solid rgba(181, 51, 51, 0.26);
   background: var(--surface-1);
   color: var(--accent-rose);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -184,7 +184,7 @@
   border: 1px solid transparent;
   background: var(--accent-rose);
   color: #FFFFFF;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -342,14 +342,14 @@
   gap: 12px;
   min-height: 260px;
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .emptyText {
   padding: 36px 20px;
   text-align: center;
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -398,7 +398,7 @@
 }
 
 .brandSub {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -418,7 +418,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -574,7 +574,7 @@
 .uploadHeroDesc {
   margin: 0 0 6px;
   max-width: 520px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--text-muted);
 }
@@ -632,7 +632,7 @@
 
 .shelfSubtitle {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -779,7 +779,7 @@
 }
 
 .bookFooterLine {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
@@ -883,7 +883,7 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
@@ -914,7 +914,7 @@
   background: transparent;
   color: var(--foreground);
   font-family: var(--font-serif);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   min-width: 0;
@@ -955,7 +955,7 @@
   border-radius: 6px;
   border: 1px solid var(--primary);
   background: var(--surface-base);
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -1214,7 +1214,7 @@
 }
 
 .popoverLabel {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--foreground);
 }
@@ -1304,7 +1304,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1326,7 +1326,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -1348,7 +1348,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -1371,7 +1371,7 @@
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface-base);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1409,7 +1409,7 @@
   border: none;
   background: transparent;
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1453,7 +1453,7 @@
   align-items: center;
   justify-content: center;
   gap: 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-secondary);
   flex-shrink: 0;
 }
@@ -1484,7 +1484,7 @@
   border: none;
   background: var(--primary);
   color: #FAF9F5;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -2084,7 +2084,7 @@
   background: transparent;
   color: inherit;
   opacity: 0.65;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
@@ -2119,7 +2119,7 @@
 
 .ctxSummaryCount {
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
@@ -2127,7 +2127,7 @@
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   flex-shrink: 0;
 }
@@ -2303,7 +2303,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -2371,7 +2371,7 @@
   border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--surface-base);
-  font-size: 11.5px;
+  font-size: 12px;
   outline: none;
 }
 
@@ -2414,7 +2414,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--font-serif);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -2426,7 +2426,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--font-serif);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
   max-height: 80px;
@@ -2453,7 +2453,7 @@
   border: none;
   background: transparent;
   color: var(--primary);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -2493,7 +2493,7 @@
 
 .explainEmptyTitle {
   font-family: var(--font-serif);
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--foreground);
 }
@@ -2539,7 +2539,7 @@
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
   word-break: break-word;
 }
@@ -2578,7 +2578,7 @@
 .assistantProse h3,
 .assistantProse h4 {
   font-family: var(--font-serif);
-  font-size: 13.5px;
+  font-size: 14px;
   margin: 0.75em 0 0.35em;
 }
 
@@ -2618,7 +2618,7 @@
   border-radius: 7px;
   border: 1px solid var(--border-strong);
   background: var(--surface-base);
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -2785,7 +2785,7 @@
 .clipCardQuote {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.62;
   color: var(--foreground);
   word-break: break-word;
@@ -2863,7 +2863,7 @@
   border: 1px solid var(--border);
   background: var(--surface-1);
   box-shadow: var(--shadow-sm);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   opacity: 0.72;
   pointer-events: none;
@@ -2876,7 +2876,7 @@
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* ==========================================================================
@@ -2948,7 +2948,7 @@
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -2981,7 +2981,7 @@
 }
 
 .formGroup label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--foreground);
 }
@@ -3141,7 +3141,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -3220,7 +3220,7 @@
   border: 1px solid var(--border-strong);
   background: var(--surface-base);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--foreground);
   outline: none;
 }
@@ -3244,7 +3244,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .syncBookTable {
@@ -3417,7 +3417,7 @@
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -3460,7 +3460,7 @@
   min-width: 0;
   border: none;
   background: transparent;
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -3490,7 +3490,7 @@
   border: 1px solid var(--border);
   background: var(--surface-1);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -3511,7 +3511,7 @@
 }
 
 .paperAuthorsLine {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   margin: -2px 0 6px;
   white-space: nowrap;
@@ -3564,7 +3564,7 @@
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3664,7 +3664,7 @@
 
 .tocItemPage {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-dim);
   flex-shrink: 0;
 }
@@ -3679,7 +3679,7 @@
   border: 1px solid var(--border);
   background: var(--surface-base);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -3710,7 +3710,7 @@
   border: 1px solid var(--border);
   background: var(--surface-1);
   color: var(--foreground);
-  font-size: 11.5px;
+  font-size: 12px;
   outline: none;
 }
 
@@ -3776,7 +3776,7 @@
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text-muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .voiceModalityBadge {
@@ -3835,7 +3835,7 @@
   border-radius: 6px;
   background: var(--surface-2);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   cursor: pointer;
   white-space: pre-wrap;
@@ -3909,7 +3909,7 @@
 }
 
 .liveCabinTitle {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--foreground);
 }
@@ -4015,7 +4015,7 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -4079,4 +4079,332 @@
   color: var(--foreground);
   font-size: 13px;
   outline: none;
+}
+
+
+/* ==========================================================================
+   Multi-Provider Model Selector, Thinking Depth & Reader Craft Polish
+   ========================================================================== */
+
+.activeChannelDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.savedKeyTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(47, 111, 78, 0.1);
+  color: var(--accent-emerald);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.inlineClearKeyBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.inlineClearKeyBtn:hover {
+  color: var(--accent-rose);
+}
+
+.thinkingSegmentBar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.thinkingSegmentBtn {
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.thinkingSegmentBtn:hover {
+  color: var(--foreground);
+}
+
+.thinkingSegmentBtnActive {
+  background: var(--surface-1);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.cleanTextarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+  resize: vertical;
+}
+
+.cleanTextarea:focus {
+  border-color: var(--primary);
+}
+
+.subtleAccountFootnote {
+  margin-top: 14px;
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+/* Quick Model Selector Popover in ReaderHeader */
+.quickProviderRow {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 2px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.quickProviderTab {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quickProviderTab:hover {
+  color: var(--foreground);
+}
+
+.quickProviderTabActive {
+  background: var(--surface-1);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.popoverHeaderBetween {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.quickModelList {
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quickModelOption {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quickModelOption:hover {
+  background: var(--surface-2);
+}
+
+.quickModelOptionActive {
+  background: var(--primary-surface);
+}
+
+.quickModelTextCol {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.quickModelName {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quickModelOptionActive .quickModelName {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.quickModelBadge {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.popoverBottomLink {
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.popoverBottomLink:hover {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+
+/* Companion Empty State without Dev Bloat */
+.explainQuickStartBox {
+  margin-top: auto;
+  padding: 8px 2px 4px;
+}
+
+
+/* Blind-review visual polish refinements */
+.bookTitleBtn {
+  max-width: 360px;
+}
+
+.bookCard .bookCardActions {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.bookCard:hover .bookCardActions,
+.bookCard:focus-within .bookCardActions,
+.bookCard .bookCardActionsVisible {
+  opacity: 1;
+}
+
+.bookFooterLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.liveTogglePill {
+  padding: 0 10px;
+  gap: 5px;
+}
+
+.quickModelList {
+  padding-right: 6px;
+}
+
+.explainQuickStartBox {
+  margin: auto 0 10px;
+  padding: 0 6px;
+}
+
+.explainQuickStartBox .starterChips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.explainQuickStartBox .starterChip {
+  width: auto;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-1);
+}
+
+.subtleCollapseTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.subtleCollapseTrigger:hover {
+  color: var(--foreground);
+}
+
+.modalActionsSplit {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-base);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modalFooterAccount {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modalActionsRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .bookTitleBtn {
+    max-width: 150px;
+  }
+
+  .bookCard .bookCardActions {
+    opacity: 1;
+  }
 }

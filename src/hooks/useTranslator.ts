@@ -4,9 +4,9 @@ import { useState, useRef, useEffect, useCallback, useMemo, useEffectEvent } fro
 import { pdfjs } from 'react-pdf';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
-import { AppSettings } from '@/context/AppContext';
-import { CachedPaperRecord, updateCachedPaper } from '@/lib/db';
-import { streamPageTranslation } from '@/lib/apiClient';
+import { CachedPaperRecord, LlmProviderType, ReaderLayoutMode, ThinkingLevelType, updateCachedPaper } from '@/lib/db';
+import { streamPageTranslation, UserLlmSettings } from '@/lib/apiClient';
+import { getActiveModelId } from '@/context/AppContext';
 import { extractPdfTextWithHierarchy, parseTranslationOutput } from '@/services/alignmentEngine';
 import { analyzePageLayout } from '@/services/layoutAnalysisEngine';
 import { getLookaheadPagesToPreload } from '@/lib/pageRanges';
@@ -16,7 +16,8 @@ export interface UseTranslatorOptions {
   pdfDocument?: PDFDocumentProxy | null;
   pageNumber: number;
   numPages: number;
-  settings: AppSettings;
+  llmSettings: UserLlmSettings;
+  layoutMode: ReaderLayoutMode;
   preloadCount?: number;
   dbRecord: CachedPaperRecord | null;
   setDbRecord: React.Dispatch<React.SetStateAction<CachedPaperRecord | null>>;
@@ -66,11 +67,16 @@ export function useTranslator(options: UseTranslatorOptions) {
     pdfDocument,
     pageNumber,
     numPages,
-    settings,
+    llmSettings,
+    layoutMode,
     preloadCount = 2,
     dbRecord,
     setDbRecord,
   } = options;
+  const activeProvider: LlmProviderType = llmSettings.provider;
+  const activeModel = getActiveModelId(llmSettings);
+  const activeThinking: ThinkingLevelType = llmSettings.thinkingLevel;
+  const customPrompt = llmSettings.customPrompt;
 
   const [stream, setStream] = useState<StreamState | null>(null);
   const [translatingPage, setTranslatingPage] = useState<number | null>(null);
@@ -178,21 +184,23 @@ export function useTranslator(options: UseTranslatorOptions) {
       signal: AbortSignal,
       onStream?: (raw: string) => void
     ): Promise<string> => {
-      if (!recordId) throw new Error('文献尚未就绪');
+      if (!recordId) throw new Error('读物尚未就绪');
       const raw = await streamPageTranslation({
         paperId: recordId,
         pageNumber: targetPage,
         sourceText,
         previousPageTail,
-        customPrompt: settings.customPrompt,
-        modelTier: settings.modelTier,
+        customPrompt,
+        provider: activeProvider,
+        model: activeModel,
+        thinkingLevel: activeThinking,
         force,
         signal,
         onProgress: onStream,
       });
       return parseTranslationOutput(raw).cleanMarkdown;
     },
-    [recordId, settings.customPrompt, settings.modelTier]
+    [recordId, customPrompt, activeProvider, activeModel, activeThinking]
   );
 
   const executeTranslateText = useCallback(
@@ -359,7 +367,7 @@ export function useTranslator(options: UseTranslatorOptions) {
   });
 
   useEffect(() => {
-    if (!file || !autoTranslate || preloadCount <= 0) {
+    if (!file || !autoTranslate || layoutMode === 'source' || preloadCount <= 0) {
       preloadAbortRef.current?.abort();
     } else if (preloadAbortRef.current && !preloadAbortRef.current.signal.aborted) {
       const windowStart = pageNumber + 1;
@@ -369,9 +377,9 @@ export function useTranslator(options: UseTranslatorOptions) {
       );
       if (!hasOverlap) preloadAbortRef.current.abort();
     }
-    if (!file || !autoTranslate) return;
+    if (!file || !autoTranslate || layoutMode === 'source') return;
     return onAutoTranslatePage(pageNumber, preloadCount);
-  }, [file, pageNumber, numPages, autoTranslate, preloadCount]);
+  }, [file, pageNumber, numPages, autoTranslate, preloadCount, layoutMode]);
 
   const isPreTranslating = useMemo(() => {
     if (!file || !autoTranslate || preloadCount <= 0 || !preloadingPages) return false;

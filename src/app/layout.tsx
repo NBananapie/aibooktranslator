@@ -5,8 +5,8 @@ import { AppProvider } from "../context/AppContext";
 import { ToastProvider } from "../components/Toast";
 
 export const metadata: Metadata = {
-  title: "阅译 · 私有学术文献研读工作台",
-  description: "基于 Google ADK 与 Gemini Live 1 的双栏学术文献精读、公式 OCR 与多端同步工作台",
+  title: "阅译",
+  description: "沉浸阅读、双栏译注与多端同步书架",
 };
 
 export default function RootLayout({

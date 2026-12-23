@@ -7,6 +7,7 @@ import {
   CachedPaperRecord,
   getCachedPaper,
   getCachedPdf,
+  ReaderLayoutMode,
   saveCachedPaper,
   saveCachedPdf,
   updateCachedPaper,
@@ -43,7 +44,7 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
   const [editTitleValue, setEditTitleValue] = useState<string>('');
 
   const [leftPaneWidth, setLeftPaneWidth] = useState<number>(50);
-  const [isImmersive, setIsImmersive] = useState<boolean>(false);
+  const [layoutMode, setLayoutModeState] = useState<ReaderLayoutMode>('split');
   const [isResizing, setIsResizing] = useState<boolean>(false);
   const [pdfRenderWidth, setPdfRenderWidth] = useState<number>(600);
   const [zoomScale, setZoomScale] = useState<number>(1.0);
@@ -105,8 +106,18 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
         getCachedPdf(fileId),
       ]);
 
+      const applyDefaultLayout = (rec: CachedPaperRecord) => {
+        const saved = localStorage.getItem(`reader_layout_${rec.id}`) as ReaderLayoutMode | null;
+        if (saved === 'source' || saved === 'split' || saved === 'translation') {
+          setLayoutModeState(saved);
+        } else {
+          setLayoutModeState(rec.docCategory === 'chinese_book' ? 'source' : 'split');
+        }
+      };
+
       if (cachedPaper && cachedPdf && !cancelled) {
         setDbRecord(cachedPaper);
+        applyDefaultLayout(cachedPaper);
         setFile(new File([cachedPdf], cachedPaper.filename, { type: 'application/pdf' }));
         setEditTitleValue(cachedPaper.title || cachedPaper.filename);
         setNumPages(cachedPaper.totalPages || 0);
@@ -129,6 +140,7 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
 
       if (cancelled || !cachedPaper) return;
       setDbRecord(cachedPaper);
+      applyDefaultLayout(cachedPaper);
       setEditTitleValue(cachedPaper.title || cachedPaper.filename);
       if (cachedPaper.totalPages) setNumPages(cachedPaper.totalPages);
 
@@ -221,14 +233,15 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     if (!targetEl) return;
 
     const updateWidth = () => {
-      const calculatedWidth = Math.max(280, targetEl.clientWidth - 48);
+      const maxComfort = layoutMode === 'source' ? 860 : 2000;
+      const calculatedWidth = Math.min(maxComfort, Math.max(280, targetEl.clientWidth - 48));
       setPdfRenderWidth(prev => (Math.abs(prev - calculatedWidth) > 10 ? calculatedWidth : prev));
     };
     updateWidth();
     const observer = new ResizeObserver(updateWidth);
     observer.observe(targetEl);
     return () => observer.disconnect();
-  }, [leftPaneWidth, isImmersive]);
+  }, [leftPaneWidth, layoutMode]);
 
   const onDocumentLoadSuccess = (pdf: PDFDocumentProxy) => {
     setPdfDocument(pdf);
@@ -310,10 +323,19 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     setIsEditingTitle(false);
   };
 
+  const setLayoutMode = useCallback(
+    (mode: ReaderLayoutMode) => {
+      setLayoutModeState(mode);
+      if (fileId) {
+        localStorage.setItem(`reader_layout_${fileId}`, mode);
+      }
+    },
+    [fileId]
+  );
+
   const zoomIn = () => setZoomScale(s => Math.min(2.0, s + 0.15));
   const zoomOut = () => setZoomScale(s => Math.max(0.6, s - 0.15));
   const resetZoom = () => setZoomScale(1.0);
-  const toggleImmersive = () => setIsImmersive(prev => !prev);
 
   return {
     dbRecord,
@@ -333,8 +355,9 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     handleSaveTitle,
     leftPaneWidth,
     setLeftPaneWidth,
-    isImmersive,
-    toggleImmersive,
+    layoutMode,
+    setLayoutMode,
+    isImmersive: layoutMode === 'translation',
     isResizing,
     setIsResizing,
     pdfRenderWidth,

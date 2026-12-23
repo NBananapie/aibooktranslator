@@ -22,6 +22,7 @@ from app.agents.session_service import RepositorySessionService
 from app.agents.tools import drain_ui_actions, init_ui_action_buffer
 from app.auth import authenticate_websocket
 from app.config import get_settings
+from app.routers.settings import load_user_llm_settings
 from app.services.gemini_service import decode_data_url_image
 from app.storage import get_repository
 
@@ -117,7 +118,8 @@ async def gemini_live_companion_ws(
         },
     )
 
-    voice_name = (voice or settings.gemini_live_voice or "Fola").strip()
+    stored_llm = await load_user_llm_settings(repo, user.user_id, settings)
+    voice_name = (voice or stored_llm.liveVoice or settings.gemini_live_voice or "Fola").strip()
     run_config = RunConfig(
         response_modalities=[types.Modality.AUDIO],
         input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -134,9 +136,13 @@ async def gemini_live_companion_ws(
     )
 
     paper_note = (
-        f"文献标题：《{paper.title}》，共 {paper.totalPages} 页，读者起始位于第 {paper.lastReadPage} 页。"
+        f"书名：《{paper.title}》（体裁：{paper.docCategory}），共 {paper.totalPages} 页，读者起始位于第 {paper.lastReadPage} 页。"
     )
-    live_agent = build_live_companion_agent(settings, paper_context_note=paper_note)
+    live_agent, active_live_model = build_live_companion_agent(
+        settings,
+        stored=stored_llm,
+        paper_context_note=paper_note,
+    )
     runner = Runner(
         app_name=APP_NAME,
         agent=live_agent,
@@ -295,7 +301,7 @@ async def gemini_live_companion_ws(
             {
                 "type": "session_ready",
                 "sessionId": active_sid,
-                "model": settings.resolved_live_model,
+                "model": active_live_model,
                 "voice": voice_name,
             },
         )
