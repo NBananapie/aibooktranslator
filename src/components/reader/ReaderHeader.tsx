@@ -83,13 +83,17 @@ export interface ReaderHeaderProps {
   isLookaheadCached: boolean;
   onTranslateCurrentPage: () => void;
 
-  // Typography
+  // Typography & Source Zoom
   fontSize: number;
   onChangeFontSize: (size: number) => void;
   readerFont: ReaderFontFamily;
   onChangeReaderFont: (font: ReaderFontFamily) => void;
   fullWidthReading: boolean;
   onToggleFullWidthReading: () => void;
+  zoomScale: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
 
   // Overflow tools
   isOcrLoading: boolean;
@@ -162,6 +166,10 @@ export function ReaderHeader({
   onChangeReaderFont,
   fullWidthReading,
   onToggleFullWidthReading,
+  zoomScale,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
   isOcrLoading,
   onRunOcrAndTranslate,
   onRunOcrOnly,
@@ -262,8 +270,8 @@ export function ReaderHeader({
           data-tooltip="返回书架"
           data-tooltip-align="start"
         >
-          <ArrowLeft size={14} />
-          <span>书架</span>
+          <ArrowLeft size={15} />
+          <span className={styles.backShelfLabel}>书架</span>
         </button>
 
         {toc.length > 0 && (
@@ -353,8 +361,8 @@ export function ReaderHeader({
         )}
       </div>
 
-      {/* 中央：页码步进 + [原文 | 双栏 | 译文] 三态视图切换 */}
-      <div className={styles.headerCenter}>
+      {/* 中央：页码步进 + [原文 | 双栏 | 译文] 三态视图切换（桌面端显示，移动端移至底部导航栏） */}
+      <div className={`${styles.headerCenter} ${styles.desktopOnly}`}>
         <div className={styles.pageStepper}>
           <button
             type="button"
@@ -475,8 +483,8 @@ export function ReaderHeader({
 
       {/* 右侧：模型与思考深度快捷浮层 + 翻译策略 + 排版 + 更多 + 侧栏 */}
       <div className={styles.headerRight}>
-        {/* 1. 模型与思考深度快捷选择器 */}
-        <div className={styles.popoverAnchor}>
+        {/* 1. 模型与思考深度快捷选择器（桌面端显示，移动端收进「更多」菜单） */}
+        <div className={`${styles.popoverAnchor} ${styles.desktopOnly}`} data-popover-root="true">
           <button
             type="button"
             className={`${styles.modelTierPill} ${
@@ -593,9 +601,9 @@ export function ReaderHeader({
           )}
         </div>
 
-        {/* 2. 翻译与预读策略（仅在双栏或译文模式下显示） */}
+        {/* 2. 翻译与预读策略（桌面端双栏或译文模式下显示，移动端收进「更多」菜单） */}
         {layoutMode !== 'source' && (
-          <div className={styles.popoverAnchor} data-popover-root="true">
+          <div className={`${styles.popoverAnchor} ${styles.desktopOnly}`} data-popover-root="true">
             <button
               type="button"
               className={`${styles.strategyPill} ${
@@ -685,108 +693,149 @@ export function ReaderHeader({
           </div>
         )}
 
-        {/* 3. 排版设置 */}
-        {layoutMode !== 'source' && (
-          <div className={styles.popoverAnchor} data-popover-root="true">
-            <button
-              type="button"
-              className={`${styles.headerIconBtn} ${
-                openPopover === 'typography' ? styles.headerIconBtnActive : ''
-              }`}
-              onClick={() =>
-                setOpenPopover(prev => (prev === 'typography' ? null : 'typography'))
-              }
-              aria-label="字体与字号"
-              title="字体与字号"
+        {/* 3. 排版与缩放设置（默认原文模式下也可见，直接提供原文缩放） */}
+        <div className={styles.popoverAnchor} data-popover-root="true">
+          <button
+            type="button"
+            className={`${styles.headerIconBtn} ${
+              openPopover === 'typography' ? styles.headerIconBtnActive : ''
+            }`}
+            onClick={() =>
+              setOpenPopover(prev => (prev === 'typography' ? null : 'typography'))
+            }
+            aria-label={layoutMode === 'source' ? '原文缩放与显示' : '字体、字号与缩放'}
+            title={layoutMode === 'source' ? '原文缩放' : '字体与字号'}
+          >
+            <Type size={15} />
+          </button>
+
+          {openPopover === 'typography' && (
+            <div
+              className={`${styles.popoverPanel} ${styles.popoverRight}`}
+              style={{ width: '248px' }}
             >
-              <Type size={15} />
-            </button>
-
-            {openPopover === 'typography' && (
-              <div
-                className={`${styles.popoverPanel} ${styles.popoverRight}`}
-                style={{ width: '232px' }}
-              >
+              {layoutMode !== 'translation' && (
                 <div className={styles.popoverSection}>
                   <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
-                    译文字体
-                  </div>
-                  <div className={styles.fontFamilyGrid}>
-                    <button
-                      type="button"
-                      className={`${styles.fontFamilyOption} ${
-                        readerFont === 'serif' ? styles.fontFamilyOptionActive : ''
-                      }`}
-                      style={{ fontFamily: 'var(--font-serif)' }}
-                      onClick={() => onChangeReaderFont('serif')}
-                    >
-                      衬线书宋
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.fontFamilyOption} ${
-                        readerFont === 'sans' ? styles.fontFamilyOptionActive : ''
-                      }`}
-                      style={{ fontFamily: 'var(--font-sans)' }}
-                      onClick={() => onChangeReaderFont('sans')}
-                    >
-                      现代黑体
-                    </button>
-                  </div>
-                </div>
-
-                <div className={styles.popoverSection}>
-                  <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
-                    字号
+                    原文缩放
                   </div>
                   <div className={styles.fontStepperRow}>
                     <button
                       type="button"
                       className={styles.fontStepperBtn}
-                      onClick={() => onChangeFontSize(Math.max(13, fontSize - 1))}
-                      disabled={fontSize <= 13}
+                      onClick={onZoomOut}
+                      disabled={zoomScale <= 0.51}
+                      aria-label="缩小原文"
                     >
-                      A−
+                      −
                     </button>
                     <button
                       type="button"
                       className={styles.fontSizeValue}
-                      onClick={() => onChangeFontSize(16)}
+                      onClick={onResetZoom}
+                      title="复位 100% 适应页宽"
                     >
-                      {fontSize} px
+                      {Math.round(zoomScale * 100)}%
                     </button>
                     <button
                       type="button"
                       className={styles.fontStepperBtn}
-                      onClick={() => onChangeFontSize(Math.min(26, fontSize + 1))}
-                      disabled={fontSize >= 26}
+                      onClick={onZoomIn}
+                      disabled={zoomScale >= 2.99}
+                      aria-label="放大原文"
                     >
-                      A+
+                      +
                     </button>
                   </div>
+                  <div className={styles.popoverHint} style={{ marginTop: '6px' }}>
+                    支持双指捏合、双击放大，或点击百分比复位
+                  </div>
                 </div>
+              )}
 
-                {layoutMode === 'translation' && (
+              {layoutMode !== 'source' && (
+                <>
                   <div className={styles.popoverSection}>
-                    <div className={styles.popoverRow}>
-                      <div className={styles.popoverLabel}>版心宽度</div>
+                    <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
+                      译文字体
+                    </div>
+                    <div className={styles.fontFamilyGrid}>
                       <button
                         type="button"
-                        className={styles.preloadOption}
-                        onClick={onToggleFullWidthReading}
+                        className={`${styles.fontFamilyOption} ${
+                          readerFont === 'serif' ? styles.fontFamilyOptionActive : ''
+                        }`}
+                        style={{ fontFamily: 'var(--font-serif)' }}
+                        onClick={() => onChangeReaderFont('serif')}
                       >
-                        {fullWidthReading ? '标准行宽' : '宽屏铺满'}
+                        衬线书宋
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.fontFamilyOption} ${
+                          readerFont === 'sans' ? styles.fontFamilyOptionActive : ''
+                        }`}
+                        style={{ fontFamily: 'var(--font-sans)' }}
+                        onClick={() => onChangeReaderFont('sans')}
+                      >
+                        现代黑体
                       </button>
                     </div>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+
+                  <div className={styles.popoverSection}>
+                    <div className={styles.popoverLabel} style={{ marginBottom: '6px' }}>
+                      译文字号
+                    </div>
+                    <div className={styles.fontStepperRow}>
+                      <button
+                        type="button"
+                        className={styles.fontStepperBtn}
+                        onClick={() => onChangeFontSize(Math.max(13, fontSize - 1))}
+                        disabled={fontSize <= 13}
+                      >
+                        A−
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.fontSizeValue}
+                        onClick={() => onChangeFontSize(17)}
+                      >
+                        {fontSize} px
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.fontStepperBtn}
+                        onClick={() => onChangeFontSize(Math.min(28, fontSize + 1))}
+                        disabled={fontSize >= 28}
+                      >
+                        A+
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {layoutMode === 'translation' && (
+                <div className={styles.popoverSection}>
+                  <div className={styles.popoverRow}>
+                    <div className={styles.popoverLabel}>版心宽度</div>
+                    <button
+                      type="button"
+                      className={styles.preloadOption}
+                      onClick={onToggleFullWidthReading}
+                    >
+                      {fullWidthReading ? '标准行宽' : '宽屏铺满'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* 4. 更多菜单 */}
-        <div className={styles.popoverAnchor}>
+        <div className={styles.popoverAnchor} data-popover-root="true">
           <button
             type="button"
             className={`${styles.headerIconBtn} ${
@@ -802,8 +851,71 @@ export function ReaderHeader({
           {openPopover === 'more' && (
             <div
               className={`${styles.popoverPanel} ${styles.popoverRight}`}
-              style={{ width: '220px', padding: '5px' }}
+              style={{ width: '240px', padding: '6px' }}
             >
+              {/* 移动端快捷入口：翻译 / 自动连译 / 切换模型 */}
+              <div className={styles.mobileOnlyBlock}>
+                {layoutMode !== 'source' && (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.menuItem}
+                      disabled={isTranslating}
+                      onClick={() => {
+                        setOpenPopover(null);
+                        onTranslateCurrentPage();
+                      }}
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={`${styles.menuItemIcon} ${isTranslating ? styles.spinAnim : ''}`}
+                      />
+                      <span>
+                        {isTranslating
+                          ? '正在翻译本页...'
+                          : hasCachedTranslation
+                            ? `重译第 ${pageNumber} 页`
+                            : `翻译第 ${pageNumber} 页`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.menuItem}
+                      onClick={onToggleAutoTranslate}
+                    >
+                      <Sparkles size={14} className={styles.menuItemIcon} />
+                      <span>翻页自动翻译</span>
+                      <span className={styles.menuItemMeta}>{autoTranslate ? '开' : '关'}</span>
+                    </button>
+                  </>
+                )}
+                {layoutMode !== 'source' && hasOcrCache && (
+                  <button
+                    type="button"
+                    className={styles.menuItem}
+                    onClick={() => {
+                      onSetViewMode(viewMode === 'translation' ? 'ocr_source' : 'translation');
+                      setOpenPopover(null);
+                    }}
+                  >
+                    <ScanText size={14} className={styles.menuItemIcon} />
+                    <span>{viewMode === 'translation' ? '查看识别稿' : '切回译文'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.menuItem}
+                  onClick={() => {
+                    setOpenPopover(null);
+                    onOpenSettings(currentProvider);
+                  }}
+                >
+                  <Sparkles size={14} className={styles.menuItemIcon} />
+                  <span>模型：{activeModelShortLabel}</span>
+                </button>
+                <div className={styles.menuDivider} />
+              </div>
+
               <button
                 type="button"
                 className={styles.menuItem}

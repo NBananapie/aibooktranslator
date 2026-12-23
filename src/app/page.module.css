@@ -837,7 +837,8 @@
 
 .readerShell {
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -845,9 +846,10 @@
 }
 
 .readerHeader {
-  height: 48px;
+  min-height: 48px;
+  height: calc(48px + env(safe-area-inset-top));
   flex-shrink: 0;
-  padding: 0 12px;
+  padding: env(safe-area-inset-top) 12px 0;
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -1536,6 +1538,7 @@
 
 .leftPane {
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -1543,40 +1546,59 @@
   overflow: hidden;
 }
 
+.leftPaneFullSource {
+  flex: 1 1 100%;
+}
+
+.leftPaneSplit {
+  flex: 0 0 var(--split-left-basis, calc(50% - 3px));
+}
+
 .pdfWrapper {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 20px 24px 60px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  display: block;
+  padding: 20px 24px 76px;
   position: relative;
+}
+
+.pdfCanvasStage {
+  width: fit-content;
+  min-width: min-content;
+  margin: 0 auto;
 }
 
 .pdfZoomBar {
   position: absolute;
-  left: 14px;
-  bottom: 14px;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
   z-index: 20;
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  padding: 0 3px;
+  gap: 2px;
+  height: 34px;
+  padding: 0 4px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--surface-1);
-  box-shadow: var(--shadow-sm);
-  opacity: 0.78;
-  transition: opacity 0.16s ease;
+  box-shadow: var(--shadow-md);
+  opacity: 0.94;
+  transition: opacity 0.16s ease, box-shadow 0.16s ease;
 }
 
 .pdfZoomBar:hover {
   opacity: 1;
+  box-shadow: var(--shadow-lg);
 }
 
 .pdfZoomBtn {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: none;
   background: transparent;
@@ -1585,6 +1607,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .pdfZoomBtn:hover:not(:disabled) {
@@ -1598,14 +1621,23 @@
 }
 
 .pdfZoomReset {
-  height: 22px;
-  padding: 0 6px;
+  height: 26px;
+  min-width: 50px;
+  padding: 0 8px;
   border: none;
+  border-radius: 999px;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pdfZoomReset:hover {
+  background: var(--surface-2);
 }
 
 .pdfBlockOverlay {
@@ -1671,6 +1703,7 @@
 /* Right Translation Pane */
 .rightPane {
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -1678,19 +1711,33 @@
   position: relative;
 }
 
+.rightPaneImmersive {
+  flex: 1 1 100%;
+}
+
+.rightPaneSplit {
+  flex: 1 1 var(--split-right-basis, calc(50% - 2px));
+}
+
 .markdownScroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 32px 40px 80px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 32px 40px 88px;
 }
 
 .markdownArticle {
-  max-width: 66ch;
+  max-width: 42em;
   margin: 0 auto;
   color: var(--foreground);
-  line-height: 1.9;
-  letter-spacing: 0.01em;
-  word-break: break-word;
+  line-height: 1.85;
+  letter-spacing: 0.012em;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-break: strict;
+  text-wrap: pretty;
 }
 
 .markdownSerif {
@@ -1702,8 +1749,8 @@
 }
 
 .markdownImmersive {
-  max-width: 68ch;
-  line-height: 2.02;
+  max-width: 40em;
+  line-height: 1.92;
 }
 
 .markdownFullWidth {
@@ -1716,10 +1763,11 @@
 .markdownArticle h4 {
   font-family: var(--font-serif);
   color: var(--foreground);
-  line-height: 1.38;
-  margin-top: 1.5em;
+  line-height: 1.4;
+  margin-top: 1.55em;
   margin-bottom: 0.65em;
   font-weight: 700;
+  text-wrap: balance;
 }
 
 .markdownArticle h1 {
@@ -1737,26 +1785,38 @@
 }
 
 .markdownArticle p {
-  margin: 0 0 1.12em;
+  margin: 0 0 1.05em;
+  text-align: justify;
+  text-justify: inter-ideograph;
 }
 
 .markdownArticle ul,
 .markdownArticle ol {
-  margin: 0 0 1.12em;
-  padding-left: 1.5em;
+  margin: 0 0 1.08em;
+  padding-left: 1.55em;
 }
 
 .markdownArticle li {
-  margin-bottom: 0.38em;
+  margin-bottom: 0.42em;
 }
 
 .markdownArticle blockquote {
   margin: 1.2em 0;
-  padding: 8px 16px;
+  padding: 10px 16px;
   border-left: 3px solid var(--primary);
   background: var(--surface-2);
   border-radius: 0 6px 6px 0;
   color: var(--text-secondary);
+}
+
+.markdownArticle blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.markdownArticle img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
 }
 
 .markdownArticle code {
@@ -1766,6 +1826,7 @@
   border-radius: 4px;
   background: var(--code-bg);
   border: 1px solid var(--code-border);
+  overflow-wrap: anywhere;
 }
 
 .markdownArticle pre {
@@ -1775,19 +1836,26 @@
   background: var(--code-bg);
   border: 1px solid var(--code-border);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .markdownArticle pre code {
   padding: 0;
   border: none;
   background: transparent;
+  overflow-wrap: normal;
 }
 
 .markdownArticle table {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border-collapse: collapse;
   margin: 1.2em 0;
   font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdownArticle th,
@@ -1795,6 +1863,7 @@
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
   text-align: left;
+  white-space: nowrap;
 }
 
 .markdownArticle th {
@@ -4402,6 +4471,50 @@
   flex-shrink: 0;
 }
 
+/* ==========================================================================
+   Toast Container, Mobile Visibility Utilities, Drawer Backdrop & Bottom Bar
+   ========================================================================== */
+
+.toastContainer {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 100000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+  pointer-events: none;
+}
+
+.drawerBackdrop {
+  display: none;
+}
+
+.desktopOnly {
+  display: flex;
+}
+
+.mobileOnlyBlock {
+  display: none;
+}
+
+.mobileBottomBar {
+  display: none;
+}
+
+.backShelfLabel {
+  display: inline;
+}
+
+/* Always show card actions on touch screens without hover */
+@media (hover: none) {
+  .bookCard .bookCardActions {
+    opacity: 1;
+  }
+}
+
+/* Tablet breakpoint (<= 960px) */
 @media (max-width: 960px) {
   .bookTitleBtn {
     max-width: 150px;
@@ -4409,5 +4522,598 @@
 
   .bookCard .bookCardActions {
     opacity: 1;
+  }
+
+  .drawerBackdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(20, 20, 19, 0.28);
+    backdrop-filter: blur(2px);
+    z-index: 34;
+  }
+
+  .companionDrawer {
+    z-index: 35;
+  }
+}
+
+/* Mobile breakpoint (<= 768px) */
+@media (max-width: 768px) {
+  .desktopOnly {
+    display: none !important;
+  }
+
+  .mobileOnlyBlock {
+    display: block;
+  }
+
+  .backShelfLabel {
+    display: none;
+  }
+
+  /* Bookshelf Mobile */
+  .homeHeader {
+    height: calc(52px + env(safe-area-inset-top));
+    min-height: 52px;
+    padding: env(safe-area-inset-top) 14px 0;
+  }
+
+  .homeMain {
+    padding: 16px 14px calc(36px + env(safe-area-inset-bottom));
+    gap: 16px;
+  }
+
+  .uploadHero {
+    padding: 36px 18px;
+  }
+
+  .arxivImportBar {
+    gap: 8px;
+  }
+
+  .arxivInputWrap {
+    flex: 1 1 100%;
+    min-width: 0;
+    height: 40px;
+  }
+
+  .arxivImportBar .btn,
+  .arxivImportBar .btnSecondary {
+    flex: 1;
+    height: 40px;
+  }
+
+  .libraryControlsBar {
+    gap: 10px;
+  }
+
+  .statusFilterTabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .statusFilterTab {
+    height: 32px;
+    padding: 0 4px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .libraryRightFilters {
+    width: 100%;
+  }
+
+  .librarySearchWrap {
+    flex: 1;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    height: 38px;
+  }
+
+  .headerIconSquareBtn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .tagFilterRow {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+
+  .tagFilterRow::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tagFilterChip {
+    flex-shrink: 0;
+    height: 28px;
+    padding: 0 11px;
+  }
+
+  .booksGrid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .bookCardMain {
+    padding: 14px;
+  }
+
+  .iconBtn,
+  .deleteBtn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .paperTagRemove {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+
+  .paperStatusSelect {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  /* Reader Header Mobile */
+  .readerHeader {
+    padding: env(safe-area-inset-top) 8px 0;
+    gap: 6px;
+  }
+
+  .headerLeft {
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .backShelfBtn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .headerLeft .headerDivider,
+  .headerRight .headerDivider {
+    display: none;
+  }
+
+  .headerIconBtn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .bookTitleBtn {
+    max-width: none;
+    width: 100%;
+    height: 34px;
+    padding: 0 4px;
+    font-size: 14px;
+    justify-content: flex-start;
+  }
+
+  .bookTitleEditIcon {
+    display: none;
+  }
+
+  .titleEditInput {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    height: 34px;
+    font-size: 16px;
+  }
+
+  .headerRight {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  /* Popovers become safe full-width cards anchored below header */
+  .popoverPanel,
+  .tocPopoverPanel {
+    position: fixed;
+    top: calc(48px + env(safe-area-inset-top) + 6px);
+    left: 12px;
+    right: 12px;
+    width: auto !important;
+    max-height: calc(100dvh - 140px);
+    overflow-y: auto;
+    z-index: 90;
+  }
+
+  .menuItem {
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .fontStepperBtn,
+  .fontFamilyOption {
+    height: 38px;
+    font-size: 14px;
+  }
+
+  .fontSizeValue {
+    height: 38px;
+    font-size: 13px;
+  }
+
+  /* Vertical split mode on narrow phones instead of unreadable 180px side-by-side columns */
+  .panesSplitArea {
+    flex-direction: column;
+  }
+
+  .leftPaneSplit {
+    flex: 1 1 50%;
+    width: 100%;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  .leftPaneFullSource {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .rightPaneSplit {
+    flex: 1 1 50%;
+    width: 100%;
+  }
+
+  .rightPaneImmersive {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .resizer {
+    display: none !important;
+  }
+
+  /* Tighter PDF margins on mobile + bigger, always-reachable zoom bar */
+  .pdfWrapper {
+    padding: 10px 8px 68px;
+  }
+
+  .pdfZoomBar {
+    bottom: 12px;
+    height: 40px;
+    padding: 0 6px;
+    gap: 4px;
+    opacity: 0.96;
+  }
+
+  .pdfZoomBtn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .pdfZoomReset {
+    height: 32px;
+    min-width: 56px;
+    font-size: 12.5px;
+  }
+
+  /* Chinese Reading Typography on Mobile */
+  .markdownScroll {
+    padding: 18px 18px 80px;
+  }
+
+  .markdownArticle {
+    max-width: 100%;
+    line-height: 1.82;
+    letter-spacing: 0.015em;
+  }
+
+  .markdownImmersive {
+    max-width: 100%;
+    line-height: 1.84;
+  }
+
+  .markdownArticle p {
+    margin-bottom: 0.95em;
+    text-align: left;
+  }
+
+  .markdownArticle blockquote {
+    padding: 8px 12px;
+  }
+
+  .immersiveHint {
+    display: none !important;
+  }
+
+  /* Mobile Bottom Navigation Bar */
+  .mobileBottomBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    min-height: 52px;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    background: var(--surface-1);
+    border-top: 1px solid var(--border);
+    z-index: 40;
+  }
+
+  .mobilePageStepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 38px;
+    padding: 0 2px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-base);
+    flex-shrink: 0;
+  }
+
+  .mobileNavBtn {
+    width: 36px;
+    height: 34px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--foreground);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mobileNavBtn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  .mobilePageDisplay {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .mobilePageDisplay strong {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+
+  .mobileJumpInput {
+    width: 56px;
+    height: 30px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--primary);
+    background: var(--surface-1);
+    font-family: var(--font-mono);
+    font-size: 16px;
+    text-align: center;
+    outline: none;
+  }
+
+  .mobileViewSwitch {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px;
+    flex: 1;
+    max-width: 190px;
+    height: 38px;
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .mobileViewBtn {
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    touch-action: manipulation;
+  }
+
+  .mobileViewBtnActive {
+    background: var(--surface-1);
+    color: var(--foreground);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Companion Drawer full-width overlay on mobile */
+  .companionDrawer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    border-left: none;
+    padding-top: env(safe-area-inset-top);
+    z-index: 60;
+  }
+
+  .drawerHeader {
+    height: 48px;
+    padding: 0 10px 0 12px;
+  }
+
+  .drawerTab {
+    height: 32px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+
+  .sessionSelect {
+    height: 34px;
+    font-size: 16px;
+  }
+
+  .sessionIconBtn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .liveTogglePill {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .explainFooter {
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .explainInput {
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .attachVisionBtn,
+  .explainSendBtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .assistantProse {
+    font-size: 14.5px;
+    line-height: 1.75;
+  }
+
+  .userBubble {
+    font-size: 14.5px;
+  }
+
+  /* Floating Toolbar larger touch buttons */
+  .floatingToolbar {
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  .capsuleBtn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    touch-action: manipulation;
+  }
+
+  /* Settings Modal as native bottom sheet */
+  .modalOverlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .modalContent {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: none;
+  }
+
+  .modalHeader {
+    padding: 16px 16px 10px;
+  }
+
+  .modalTabs {
+    margin: 0 16px;
+  }
+
+  .modalTab {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .modalBody {
+    padding: 16px;
+  }
+
+  .formGroup input[type="text"],
+  .formGroup input[type="password"],
+  .formGroup textarea,
+  .settingsSelect,
+  .cleanTextarea,
+  .ctxRangeInput,
+  .arxivInput,
+  .librarySearchInput,
+  .cardRenameInput {
+    font-size: 16px;
+  }
+
+  .modalActionsSplit {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .modalFooterAccount {
+    text-align: center;
+  }
+
+  .modalActionsRight {
+    width: 100%;
+  }
+
+  .modalActionsRight .btnSecondary,
+  .modalActionsRight .btn {
+    flex: 1;
+    height: 42px;
+  }
+
+  .thinkingSegmentBtn {
+    height: 34px;
+    font-size: 12px;
+    padding: 0 2px;
+  }
+
+  /* Toast sits cleanly above mobile bottom bar */
+  .toastContainer {
+    left: 14px;
+    right: 14px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  /* Resume banner compact on mobile */
+  .resumeBanner {
+    height: auto;
+    min-height: 38px;
+    padding: 6px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .stateCard {
+    margin: 28px 14px 0;
+    padding: 22px 18px;
+  }
+
+  .errorCard {
+    margin: 24px 14px 0;
+    padding: 18px;
+  }
+
+  .ocrBannerBar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
   }
 }

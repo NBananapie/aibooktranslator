@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect, ReactNode } from 'react';
 import { Check, AlertCircle, Info, X } from 'lucide-react';
+import styles from '@/app/page.module.css';
 
 export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
 
@@ -79,20 +80,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ showToast }}>
       {children}
       {toasts.length > 0 && (
-        <div
-          data-interactive-protected="true"
-          style={{
-            position: 'fixed',
-            bottom: '20px',
-            right: '20px',
-            zIndex: 100000,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            maxWidth: '380px',
-            pointerEvents: 'none',
-          }}
-        >
+        <div data-interactive-protected="true" className={styles.toastContainer}>
           {toasts.map(item => {
             const accentColor =
               item.variant === 'success'

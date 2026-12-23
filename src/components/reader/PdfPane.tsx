@@ -29,6 +29,7 @@ export interface PdfPaneProps {
   layoutMode: ReaderLayoutMode;
   pdfRenderWidth: number;
   zoomScale: number;
+  onSetZoomScale?: (scale: number) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom: () => void;
@@ -54,6 +55,7 @@ export function PdfPane({
   layoutMode,
   pdfRenderWidth,
   zoomScale,
+  onSetZoomScale,
   onZoomIn,
   onZoomOut,
   onResetZoom,
@@ -70,9 +72,118 @@ export function PdfPane({
   onClippedSpanClick,
   pdfTextItems = [],
 }: PdfPaneProps) {
+  const [pinchPreviewScale, setPinchPreviewScale] = React.useState<number>(1);
+  const pinchStateRef = React.useRef<{
+    active: boolean;
+    startDist: number;
+    startScale: number;
+    ratio: number;
+  }>({ active: false, startDist: 0, startScale: 1, ratio: 1 });
+  const lastTapRef = React.useRef<{ time: number; x: number; y: number }>({
+    time: 0,
+    x: 0,
+    y: 0,
+  });
+
   const origWidth = pdfOriginalView[2] || 600;
   const currentRenderW = pdfRenderWidth * zoomScale;
   const scale = origWidth > 0 ? currentRenderW / origWidth : 1;
+
+  // 桌面端 Ctrl/Meta + 滚轮缩放 + 移动端非 passive 双指捏合拦截（避免浏览器整页缩放冲突）
+  React.useEffect(() => {
+    const wrapper = pdfWrapperRef.current;
+    if (!wrapper || !onSetZoomScale) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = -e.deltaY * 0.004;
+      const next = Math.min(3.0, Math.max(0.5, zoomScale * (1 + delta)));
+      onSetZoomScale(next);
+    };
+
+    const handleNativeTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStateRef.current.active) {
+        e.preventDefault();
+      }
+    };
+
+    wrapper.addEventListener('wheel', handleWheel, { passive: false });
+    wrapper.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    return () => {
+      wrapper.removeEventListener('wheel', handleWheel);
+      wrapper.removeEventListener('touchmove', handleNativeTouchMove);
+    };
+  }, [pdfWrapperRef, onSetZoomScale, zoomScale]);
+
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && onSetZoomScale) {
+      lastTapRef.current = { time: 0, x: 0, y: 0 };
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      if (dist > 10) {
+        pinchStateRef.current = {
+          active: true,
+          startDist: dist,
+          startScale: zoomScale,
+          ratio: 1,
+        };
+      }
+      return;
+    }
+
+    if (e.touches.length === 1 && onSetZoomScale) {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-clip-interactive="true"], [data-interactive-protected="true"], button')) {
+        return;
+      }
+      const touch = e.touches[0];
+      const now = Date.now();
+      const dt = now - lastTapRef.current.time;
+      const moved = Math.hypot(
+        touch.clientX - lastTapRef.current.x,
+        touch.clientY - lastTapRef.current.y
+      );
+      if (dt > 40 && dt < 280 && moved < 26) {
+        const nextScale = zoomScale > 1.2 ? 1.0 : 1.65;
+        onSetZoomScale(nextScale);
+        lastTapRef.current = { time: 0, x: 0, y: 0 };
+      } else {
+        lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+      }
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!pinchStateRef.current.active || e.touches.length !== 2) return;
+    const dist = getTouchDistance(e.touches[0], e.touches[1]);
+    if (dist <= 10 || pinchStateRef.current.startDist <= 0) return;
+
+    const rawRatio = dist / pinchStateRef.current.startDist;
+    const targetTotal = Math.min(3.0, Math.max(0.5, pinchStateRef.current.startScale * rawRatio));
+    const clampedRatio = targetTotal / pinchStateRef.current.startScale;
+    pinchStateRef.current.ratio = clampedRatio;
+    setPinchPreviewScale(clampedRatio);
+  };
+
+  const handleTouchEnd = () => {
+    if (!pinchStateRef.current.active) return;
+    const finalScale = Math.min(
+      3.0,
+      Math.max(0.5, pinchStateRef.current.startScale * pinchStateRef.current.ratio)
+    );
+    pinchStateRef.current.active = false;
+    pinchStateRef.current.ratio = 1;
+    setPinchPreviewScale(1);
+    if (onSetZoomScale && Math.abs(finalScale - zoomScale) >= 0.03) {
+      onSetZoomScale(finalScale);
+    }
+  };
 
   const handlePdfMouseMove = (e: React.MouseEvent) => {
     if (e.buttons > 0) return;
@@ -133,7 +244,7 @@ export function PdfPane({
     return result;
   }, [clips, pdfTextItems, pageNumber, pdfOriginalView, scale]);
 
-  const zoomPercent = Math.round(zoomScale * 100);
+  const zoomPercent = Math.round(zoomScale * pinchPreviewScale * 100);
 
   const isHidden = layoutMode === 'translation';
   const isFullSource = layoutMode === 'source';
@@ -142,18 +253,21 @@ export function PdfPane({
     <div
       ref={leftPaneRef}
       className={`${styles.leftPane} ${isHidden ? styles.hiddenPane : ''} ${
-        dimPdfInDark ? 'pdf-night-dim' : ''
-      }`}
+        isFullSource ? styles.leftPaneFullSource : styles.leftPaneSplit
+      } ${dimPdfInDark ? 'pdf-night-dim' : ''}`}
       style={{
-        flexBasis: isFullSource ? '100%' : `calc(${leftPaneWidth}% - 3px)`,
-        flexGrow: isFullSource ? 1 : 0,
-        flexShrink: 0,
+        ['--split-left-basis' as string]: `calc(${leftPaneWidth}% - 3px)`,
       }}
     >
       <div
         className={styles.pdfWrapper}
         ref={pdfWrapperRef}
+        data-reader-selectable="true"
         onMouseUp={onPdfSelection}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onMouseMove={handlePdfMouseMove}
         onMouseLeave={() => {
           if (exactHighlightSpans.length === 0) {
@@ -161,100 +275,114 @@ export function PdfPane({
           }
         }}
       >
-        {file && (
-          <Document
-            file={file}
-            onLoadSuccess={onDocumentLoadSuccess}
-            loading={
-              <div className={styles.loadingOverlay}>
-                <div className={styles.spinner} />
-              </div>
-            }
-          >
-            <div style={{ position: 'relative' }}>
-              <Page
-                pageNumber={pageNumber}
-                width={pdfRenderWidth * zoomScale}
-                renderTextLayer={true}
-                renderAnnotationLayer={false}
-                loading={null}
-                noData={null}
-              />
-              {/* 段落级几何包围框与 Hover 聚焦 */}
-              {sourceBlocks.map(block => {
-                const left = block.box.x * scale;
-                const top = block.box.y * scale;
-                const width = block.box.width * scale;
-                const height = block.box.height * scale;
-                const isHovered = hoveredBlockId === block.id;
+        <div
+          className={styles.pdfCanvasStage}
+          style={
+            pinchPreviewScale !== 1
+              ? {
+                  transform: `scale(${pinchPreviewScale})`,
+                  transformOrigin: 'top center',
+                  willChange: 'transform',
+                }
+              : undefined
+          }
+        >
+          {file && (
+            <Document
+              file={file}
+              onLoadSuccess={onDocumentLoadSuccess}
+              loading={
+                <div className={styles.loadingOverlay}>
+                  <div className={styles.spinner} />
+                </div>
+              }
+            >
+              <div style={{ position: 'relative' }}>
+                <Page
+                  pageNumber={pageNumber}
+                  width={pdfRenderWidth * zoomScale}
+                  renderTextLayer={true}
+                  renderAnnotationLayer={false}
+                  loading={null}
+                  noData={null}
+                />
+                {/* 段落级几何包围框与 Hover 聚焦 */}
+                {sourceBlocks.map(block => {
+                  const left = block.box.x * scale;
+                  const top = block.box.y * scale;
+                  const width = block.box.width * scale;
+                  const height = block.box.height * scale;
+                  const isHovered = hoveredBlockId === block.id;
 
-                return (
-                  <div
-                    key={block.id}
-                    className={`${styles.pdfBlockOverlay} ${isHovered ? styles.pdfBlockHovered : ''}`}
+                  return (
+                    <div
+                      key={block.id}
+                      className={`${styles.pdfBlockOverlay} ${isHovered ? styles.pdfBlockHovered : ''}`}
+                      style={{
+                        left: `${left}px`,
+                        top: `${top}px`,
+                        width: `${width}px`,
+                        height: `${height}px`,
+                      }}
+                    />
+                  );
+                })}
+                {/* 书摘跳转精准定位高亮 */}
+                {exactHighlightSpans.map((rect, idx) => (
+                  <span
+                    key={idx}
+                    className={styles.pdfExactHighlightSpan}
                     style={{
-                      left: `${left}px`,
-                      top: `${top}px`,
-                      width: `${width}px`,
-                      height: `${height}px`,
+                      left: `${rect.left}px`,
+                      top: `${rect.top}px`,
+                      width: `${rect.width}px`,
+                      height: `${rect.height}px`,
                     }}
                   />
-                );
-              })}
-              {/* 书摘跳转精准定位高亮 */}
-              {exactHighlightSpans.map((rect, idx) => (
-                <span
-                  key={idx}
-                  className={styles.pdfExactHighlightSpan}
-                  style={{
-                    left: `${rect.left}px`,
-                    top: `${rect.top}px`,
-                    width: `${rect.width}px`,
-                    height: `${rect.height}px`,
-                  }}
-                />
-              ))}
-              {/* 原文已书摘虚线下划线标记 */}
-              {clippedSpans.map(({ clip, rect, key }) => (
-                <span
-                  key={key}
-                  data-clip-interactive="true"
-                  className={styles.pdfClippedDashedSpan}
-                  style={{
-                    left: `${rect.left}px`,
-                    top: `${rect.top}px`,
-                    width: `${rect.width}px`,
-                    height: `${rect.height}px`,
-                  }}
-                  onClick={e => {
-                    e.stopPropagation();
-                    onClippedSpanClick?.(e, clip);
-                  }}
-                  title={`已存书摘: ${clip.text}`}
-                />
-              ))}
-            </div>
-          </Document>
-        )}
+                ))}
+                {/* 原文已书摘虚线下划线标记 */}
+                {clippedSpans.map(({ clip, rect, key }) => (
+                  <span
+                    key={key}
+                    data-clip-interactive="true"
+                    className={styles.pdfClippedDashedSpan}
+                    style={{
+                      left: `${rect.left}px`,
+                      top: `${rect.top}px`,
+                      width: `${rect.width}px`,
+                      height: `${rect.height}px`,
+                    }}
+                    onClick={e => {
+                      e.stopPropagation();
+                      onClippedSpanClick?.(e, clip);
+                    }}
+                    title={`已存书摘: ${clip.text}`}
+                  />
+                ))}
+              </div>
+            </Document>
+          )}
+        </div>
       </div>
 
-      {/* 左下角克制悬浮缩放胶囊 */}
-      <div className={styles.pdfZoomBar} data-interactive-protected="true">
+      {/* 悬浮缩放胶囊（默认原文与双栏均始终可见，移动端放大触控热区） */}
+      <div className={styles.pdfZoomBar} data-interactive-protected="true" aria-label="原文缩放控制">
         <button
           type="button"
           className={styles.pdfZoomBtn}
           onClick={onZoomOut}
-          disabled={zoomScale <= 0.61}
+          disabled={zoomScale <= 0.51}
           aria-label="缩小原文"
-          title="缩小原文"
+          title="缩小原文 (−)"
         >
-          <Minus size={12} />
+          <Minus size={14} />
         </button>
         <button
           type="button"
           className={styles.pdfZoomReset}
           onClick={onResetZoom}
           title="点击复位 100% 适配页宽"
+          aria-label={`当前缩放 ${zoomPercent}%，点击复位`}
         >
           {zoomPercent}%
         </button>
@@ -262,11 +390,11 @@ export function PdfPane({
           type="button"
           className={styles.pdfZoomBtn}
           onClick={onZoomIn}
-          disabled={zoomScale >= 1.99}
+          disabled={zoomScale >= 2.99}
           aria-label="放大原文"
-          title="放大原文"
+          title="放大原文 (+)"
         >
-          <Plus size={12} />
+          <Plus size={14} />
         </button>
       </div>
     </div>
