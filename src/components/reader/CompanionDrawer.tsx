@@ -323,7 +323,13 @@ export function CompanionDrawer({
   const quickActions = getQuickActions(docCategory, pageNumber);
 
   return (
-    <aside className={styles.companionDrawer} data-interactive-protected="true">
+    <>
+      <div
+        className={styles.drawerBackdrop}
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <aside className={styles.companionDrawer} data-interactive-protected="true">
       {/* 顶部简洁标签栏 */}
       <div className={styles.drawerHeader}>
         <div className={styles.drawerTabGroup} role="tablist">
@@ -995,5 +1001,6 @@ export function CompanionDrawer({
         </div>
       )}
     </aside>
+    </>
   );
 }

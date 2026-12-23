@@ -27,6 +27,7 @@ import { MarkdownPane } from './reader/MarkdownPane';
 import { CompanionDrawer } from './reader/CompanionDrawer';
 import { FloatingToolbar } from './reader/FloatingToolbar';
 import { ReaderOverlays } from './reader/ReaderOverlays';
+import { MobileReaderBar } from './reader/MobileReaderBar';
 import { SettingsModal } from './SettingsModal';
 import { BookOpen, ArrowRight, X } from 'lucide-react';
 
@@ -89,6 +90,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
     setIsResizing,
     pdfRenderWidth,
     zoomScale,
+    setZoomScale,
     zoomIn,
     zoomOut,
     resetZoom,
@@ -539,6 +541,10 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
         onChangeReaderFont={setReaderFont}
         fullWidthReading={fullWidthReading}
         onToggleFullWidthReading={() => setFullWidthReading(w => !w)}
+        zoomScale={zoomScale}
+        onZoomIn={zoomIn}
+        onZoomOut={zoomOut}
+        onResetZoom={resetZoom}
         isOcrLoading={isOcrLoading}
         onRunOcrAndTranslate={() => runOcrOnCurrentPage(true)}
         onRunOcrOnly={() => runOcrOnCurrentPage(false)}
@@ -617,6 +623,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             layoutMode={layoutMode}
             pdfRenderWidth={pdfRenderWidth}
             zoomScale={zoomScale}
+            onSetZoomScale={setZoomScale}
             onZoomIn={zoomIn}
             onZoomOut={zoomOut}
             onResetZoom={resetZoom}
@@ -733,6 +740,15 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
           onExportClipsMarkdown={handleExportClipsMarkdown}
         />
       </div>
+
+      <MobileReaderBar
+        pageNumber={pageNumber}
+        numPages={numPages}
+        onChangePage={changePage}
+        onSeekPage={goToPage}
+        layoutMode={layoutMode}
+        onChangeLayoutMode={setLayoutMode}
+      />
 
       <SettingsModal
         isOpen={isSettingsOpen}

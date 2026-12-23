@@ -335,15 +335,16 @@ export function MarkdownPane({
 
   return (
     <div
-      className={`${styles.rightPane} ${isHidden ? styles.hiddenPane : ''}`}
+      className={`${styles.rightPane} ${isHidden ? styles.hiddenPane : ''} ${
+        isImmersive ? styles.rightPaneImmersive : styles.rightPaneSplit
+      }`}
       style={{
-        flexBasis: isImmersive ? '100%' : `calc(${100 - leftPaneWidth}% - 2px)`,
-        flexGrow: 1,
-        flexShrink: 1,
+        ['--split-right-basis' as string]: `calc(${100 - leftPaneWidth}% - 2px)`,
       }}
     >
       <div
         className={`${styles.markdownScroll} ${styles.pageFadeIn}`}
+        data-reader-selectable="true"
         onMouseUp={onMarkdownSelection}
         onKeyUp={onMarkdownSelection}
         style={{ '--reader-font-size': `${fontSize}px` } as React.CSSProperties}

@@ -227,20 +227,29 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     return () => clearTimeout(timer);
   }, [fileId, pageNumber]);
 
-  // 3. 监听左侧容器宽度
+  // 3. 监听左侧容器宽度（移动端收窄边距，避免小屏原文被挤小）
   useEffect(() => {
     const targetEl = leftPaneRef.current || containerRef.current;
     if (!targetEl) return;
 
     const updateWidth = () => {
-      const maxComfort = layoutMode === 'source' ? 860 : 2000;
-      const calculatedWidth = Math.min(maxComfort, Math.max(280, targetEl.clientWidth - 48));
-      setPdfRenderWidth(prev => (Math.abs(prev - calculatedWidth) > 10 ? calculatedWidth : prev));
+      const isMobile = window.innerWidth <= 768;
+      const horizontalPadding = isMobile ? 16 : 48;
+      const maxComfort = layoutMode === 'source' ? 960 : 2000;
+      const calculatedWidth = Math.min(
+        maxComfort,
+        Math.max(240, targetEl.clientWidth - horizontalPadding)
+      );
+      setPdfRenderWidth(prev => (Math.abs(prev - calculatedWidth) > 4 ? calculatedWidth : prev));
     };
     updateWidth();
     const observer = new ResizeObserver(updateWidth);
     observer.observe(targetEl);
-    return () => observer.disconnect();
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
   }, [leftPaneWidth, layoutMode]);
 
   const onDocumentLoadSuccess = (pdf: PDFDocumentProxy) => {
@@ -266,18 +275,46 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     [numPages]
   );
 
+  const setZoomScaleClamped = useCallback((next: number | ((prev: number) => number)) => {
+    setZoomScale(prev => {
+      const raw = typeof next === 'function' ? next(prev) : next;
+      const clamped = Math.min(3.0, Math.max(0.5, raw));
+      return Math.round(clamped * 100) / 100;
+    });
+  }, []);
+
+  const zoomIn = useCallback(
+    () => setZoomScaleClamped(s => s + (s >= 1.5 ? 0.25 : 0.15)),
+    [setZoomScaleClamped]
+  );
+  const zoomOut = useCallback(
+    () => setZoomScaleClamped(s => s - (s > 1.5 ? 0.25 : 0.15)),
+    [setZoomScaleClamped]
+  );
+  const resetZoom = useCallback(() => setZoomScale(1.0), []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === '[') {
         changePage(-1);
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ']') {
         changePage(1);
+      } else if (layoutMode !== 'translation' && (e.key === '+' || e.key === '=')) {
+        if (e.metaKey || e.ctrlKey) e.preventDefault();
+        zoomIn();
+      } else if (layoutMode !== 'translation' && e.key === '-') {
+        if (e.metaKey || e.ctrlKey) e.preventDefault();
+        zoomOut();
+      } else if (layoutMode !== 'translation' && e.key === '0' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        resetZoom();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [changePage]);
+  }, [changePage, layoutMode, zoomIn, zoomOut, resetZoom]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -333,10 +370,6 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     [fileId]
   );
 
-  const zoomIn = () => setZoomScale(s => Math.min(2.0, s + 0.15));
-  const zoomOut = () => setZoomScale(s => Math.max(0.6, s - 0.15));
-  const resetZoom = () => setZoomScale(1.0);
-
   return {
     dbRecord,
     setDbRecord,
@@ -362,6 +395,7 @@ export function usePdfDocument(options: UsePdfDocumentOptions) {
     setIsResizing,
     pdfRenderWidth,
     zoomScale,
+    setZoomScale: setZoomScaleClamped,
     zoomIn,
     zoomOut,
     resetZoom,

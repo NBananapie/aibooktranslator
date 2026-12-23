@@ -44,14 +44,25 @@ function calculateToolbarPlacement(rect: DOMRect): {
   left: number;
   placement: 'top' | 'bottom';
 } {
-  const placement: 'top' | 'bottom' = rect.top < 65 ? 'bottom' : 'top';
-  const top = placement === 'bottom' ? rect.bottom + 8 : rect.top - 8;
-  const toolbarHalfWidth = 110;
   const screenW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const screenH = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const isMobile = screenW <= 768;
+  const topBound = isMobile ? 64 : 65;
+  const bottomBound = isMobile ? screenH - 110 : screenH - 24;
+
+  let placement: 'top' | 'bottom' = rect.top < topBound + 42 ? 'bottom' : 'top';
+  let top = placement === 'bottom' ? rect.bottom + 8 : rect.top - 8;
+  if (placement === 'bottom' && top > bottomBound) {
+    placement = 'top';
+    top = Math.max(topBound, rect.top - 8);
+  }
+  top = Math.max(topBound, Math.min(bottomBound, top));
+
+  const toolbarHalfWidth = 112;
   const rawCenter = rect.left + rect.width / 2;
   const left = Math.max(
-    toolbarHalfWidth + 12,
-    Math.min(screenW - toolbarHalfWidth - 12, rawCenter)
+    toolbarHalfWidth + 10,
+    Math.min(screenW - toolbarHalfWidth - 10, rawCenter)
   );
   return { top, left, placement };
 }
@@ -74,6 +85,7 @@ export function useTextSelection(options: UseTextSelectionOptions) {
   const [explainTargetPage, setExplainTargetPage] = useState<number>(pageNumber);
 
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchSelectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isExplainPanelVisible = isCompanionOpen && activeCompanionTab === 'explain';
   const [wasExplainVisible, setWasExplainVisible] = useState<boolean>(isExplainPanelVisible);
@@ -207,6 +219,23 @@ export function useTextSelection(options: UseTextSelectionOptions) {
       }, 80);
     };
 
+    const handleSelectionChange = () => {
+      if (touchSelectTimerRef.current) clearTimeout(touchSelectTimerRef.current);
+      touchSelectTimerRef.current = setTimeout(() => {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || !selection.rangeCount) {
+          setFloatingToolbar(prev => (prev?.isClipped ? prev : null));
+          return;
+        }
+        const anchorEl =
+          selection.anchorNode instanceof Element
+            ? selection.anchorNode
+            : selection.anchorNode?.parentElement;
+        if (!anchorEl?.closest('[data-reader-selectable="true"]')) return;
+        captureWindowSelection();
+      }, 220);
+    };
+
     const handleScroll = (e: Event) => {
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('[data-interactive-protected="true"]')) return;
@@ -214,13 +243,16 @@ export function useTextSelection(options: UseTextSelectionOptions) {
     };
 
     window.addEventListener('mouseup', handleGlobalMouseUp);
+    document.addEventListener('selectionchange', handleSelectionChange);
     window.addEventListener('scroll', handleScroll, true);
     return () => {
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+      if (touchSelectTimerRef.current) clearTimeout(touchSelectTimerRef.current);
       window.removeEventListener('mouseup', handleGlobalMouseUp);
+      document.removeEventListener('selectionchange', handleSelectionChange);
       window.removeEventListener('scroll', handleScroll, true);
     };
-  }, []);
+  }, [captureWindowSelection]);
 
   const handleOpenExplain = useCallback(() => {
     if (!floatingToolbar || !floatingToolbar.text) return;

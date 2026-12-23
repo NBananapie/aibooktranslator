@@ -21,7 +21,7 @@ export default function TranslateClient() {
   if (!fileId) return null;
 
   return (
-    <main style={{ height: '100vh', width: '100vw', overflow: 'hidden' }}>
+    <main style={{ height: '100dvh', minHeight: '100vh', width: '100%', overflow: 'hidden' }}>
       <PdfTranslator key={fileId} fileId={fileId} />
     </main>
   );
