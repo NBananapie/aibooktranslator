@@ -359,6 +359,7 @@
 
 .homeContainer {
   min-height: 100vh;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -367,6 +368,8 @@
 
 .homeHeader {
   height: 56px;
+  min-height: 56px;
+  flex-shrink: 0;
   padding: 0 28px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-1);
