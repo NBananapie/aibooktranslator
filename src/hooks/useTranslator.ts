@@ -84,6 +84,7 @@ export function useTranslator(options: UseTranslatorOptions) {
   const [pageError, setPageError] = useState<PageMessage | null>(null);
   const [autoTranslate, setAutoTranslate] = useState<boolean>(false);
   const [preloadingPages, setPreloadingPages] = useState<number[] | null>(null);
+  const [isManualPreload, setIsManualPreload] = useState<boolean>(false);
   const [preloadProgress, setPreloadProgress] = useState<{ total: number; done: number }>({
     total: 0,
     done: 0,
@@ -96,6 +97,7 @@ export function useTranslator(options: UseTranslatorOptions) {
   const abortControllerRef = useRef<AbortController | null>(null);
   const preloadAbortRef = useRef<AbortController | null>(null);
   const preloadTargetPagesRef = useRef<number[]>([]);
+  const isManualPreloadRef = useRef<boolean>(false);
   const recordId = dbRecord?.id;
 
   useEffect(() => {
@@ -283,39 +285,48 @@ export function useTranslator(options: UseTranslatorOptions) {
   );
 
   const preTranslatePipeline = useCallback(
-    async (startPage: number, maxCount = preloadCount) => {
-      if (
-        maxCount <= 0 ||
-        (!file && !pdfDocument) ||
-        !recordId ||
-        (preloadAbortRef.current && !preloadAbortRef.current.signal.aborted)
-      ) {
-        return;
+    async (
+      startPage: number,
+      maxCount = preloadCount,
+      options?: { manual?: boolean; includeStartPage?: boolean }
+    ): Promise<number> => {
+      const isManual = Boolean(options?.manual);
+      const includeStart = Boolean(options?.includeStartPage);
+      if (maxCount <= 0 || (!file && !pdfDocument) || !recordId) {
+        return 0;
+      }
+      if (preloadAbortRef.current && !preloadAbortRef.current.signal.aborted) {
+        if (!isManual) return 0;
+        preloadAbortRef.current.abort();
       }
 
+      const baseStart = includeStart ? startPage - 1 : startPage;
       const pagesToPreload = getLookaheadPagesToPreload(
-        startPage,
+        baseStart,
         numPages,
         maxCount,
         translationCacheRef.current
       );
-      if (pagesToPreload.length === 0) return;
+      if (pagesToPreload.length === 0) return 0;
 
       const controller = new AbortController();
       preloadAbortRef.current = controller;
       preloadTargetPagesRef.current = pagesToPreload;
+      isManualPreloadRef.current = isManual;
+      setIsManualPreload(isManual);
       setPreloadingPages(pagesToPreload);
       setPreloadProgress({ total: pagesToPreload.length, done: 0 });
 
       try {
         const doc = await getPdfDoc();
-        if (!doc) return;
+        if (!doc) return 0;
         let doneCount = 0;
         for (const targetPage of pagesToPreload) {
           if (controller.signal.aborted) break;
           try {
             if (!translationCacheRef.current[targetPage]) {
-              const text = await extractPageText(doc, targetPage);
+              const ocrExisting = ocrPages?.[targetPage]?.trim() || '';
+              const text = ocrExisting || (await extractPageText(doc, targetPage));
               if (text.trim()) {
                 const previousTail = await getPreviousPageTail(doc, targetPage);
                 const clean = await requestTranslation(
@@ -335,10 +346,13 @@ export function useTranslator(options: UseTranslatorOptions) {
           doneCount++;
           setPreloadProgress({ total: pagesToPreload.length, done: doneCount });
         }
+        return doneCount;
       } finally {
         if (preloadAbortRef.current === controller) {
           preloadAbortRef.current = null;
           preloadTargetPagesRef.current = [];
+          isManualPreloadRef.current = false;
+          setIsManualPreload(false);
           setPreloadingPages(null);
         }
       }
@@ -349,10 +363,27 @@ export function useTranslator(options: UseTranslatorOptions) {
       pdfDocument,
       recordId,
       numPages,
+      ocrPages,
       getPdfDoc,
       requestTranslation,
       persistLocalTranslationCache,
     ]
+  );
+
+  const cancelPreload = useCallback(() => {
+    preloadAbortRef.current?.abort();
+  }, []);
+
+  const preTranslateBatchNow = useCallback(
+    async (count?: number): Promise<number> => {
+      const targetCount = count && count > 0 ? count : preloadCount > 0 ? preloadCount : 2;
+      const includeCurrent = !translationCacheRef.current[pageNumber];
+      return preTranslatePipeline(pageNumber, targetCount, {
+        manual: true,
+        includeStartPage: includeCurrent,
+      });
+    },
+    [pageNumber, preloadCount, preTranslatePipeline]
   );
 
   const onAutoTranslatePage = useEffectEvent((page: number, count: number) => {
@@ -367,9 +398,21 @@ export function useTranslator(options: UseTranslatorOptions) {
   });
 
   useEffect(() => {
-    if (!file || !autoTranslate || layoutMode === 'source' || preloadCount <= 0) {
-      preloadAbortRef.current?.abort();
-    } else if (preloadAbortRef.current && !preloadAbortRef.current.signal.aborted) {
+    if (!file || layoutMode === 'source') {
+      if (!isManualPreloadRef.current) {
+        preloadAbortRef.current?.abort();
+      }
+      return;
+    }
+    if (!autoTranslate || preloadCount <= 0) {
+      if (!isManualPreloadRef.current) {
+        preloadAbortRef.current?.abort();
+      }
+    } else if (
+      preloadAbortRef.current &&
+      !preloadAbortRef.current.signal.aborted &&
+      !isManualPreloadRef.current
+    ) {
       const windowStart = pageNumber + 1;
       const windowEnd = Math.min(numPages, pageNumber + preloadCount);
       const hasOverlap = preloadTargetPagesRef.current.some(
@@ -377,16 +420,18 @@ export function useTranslator(options: UseTranslatorOptions) {
       );
       if (!hasOverlap) preloadAbortRef.current.abort();
     }
-    if (!file || !autoTranslate || layoutMode === 'source') return;
+    if (!autoTranslate) return;
     return onAutoTranslatePage(pageNumber, preloadCount);
   }, [file, pageNumber, numPages, autoTranslate, preloadCount, layoutMode]);
 
   const isPreTranslating = useMemo(() => {
-    if (!file || !autoTranslate || preloadCount <= 0 || !preloadingPages) return false;
+    if (!file || !preloadingPages || preloadingPages.length === 0) return false;
+    if (isManualPreload) return true;
+    if (!autoTranslate || preloadCount <= 0) return false;
     const windowStart = pageNumber + 1;
     const windowEnd = Math.min(numPages, pageNumber + preloadCount);
     return preloadingPages.some(p => p >= windowStart && p <= windowEnd);
-  }, [file, autoTranslate, preloadCount, preloadingPages, pageNumber, numPages]);
+  }, [file, autoTranslate, preloadCount, preloadingPages, isManualPreload, pageNumber, numPages]);
 
   const cachedText = translationCache[pageNumber];
   const displayedText = useMemo(() => {
@@ -419,6 +464,8 @@ export function useTranslator(options: UseTranslatorOptions) {
     executeTranslateText,
     translateCurrentPage,
     preTranslatePipeline,
+    preTranslateBatchNow,
+    cancelPreload,
     persistLocalTranslationCache,
   };
 }

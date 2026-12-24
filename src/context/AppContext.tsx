@@ -15,7 +15,7 @@ import {
 } from '@/lib/apiClient';
 
 export type ReaderFontFamily = 'serif' | 'sans';
-export type PreloadCountOption = 0 | 1 | 2 | 4;
+export type PreloadCountOption = 0 | 1 | 2 | 3 | 4;
 
 export const DEFAULT_LLM_SETTINGS: UserLlmSettings = {
   provider: 'gcp',
@@ -183,7 +183,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const savedPreload = Number(localStorage.getItem('reader_preload_count'));
     const initialPreload: PreloadCountOption =
-      savedPreload === 0 || savedPreload === 1 || savedPreload === 2 || savedPreload === 4
+      savedPreload === 0 ||
+      savedPreload === 1 ||
+      savedPreload === 2 ||
+      savedPreload === 3 ||
+      savedPreload === 4
         ? savedPreload
         : 2;
 

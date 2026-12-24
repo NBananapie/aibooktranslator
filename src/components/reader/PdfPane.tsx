@@ -5,7 +5,8 @@ import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import styles from '@/app/page.module.css';
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useSwipePageTurn } from '@/hooks/useSwipePageTurn';
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
@@ -35,6 +36,8 @@ export interface PdfPaneProps {
   onResetZoom: () => void;
   dimPdfInDark?: boolean;
   pageNumber: number;
+  numPages: number;
+  onChangePage: (offset: number) => void;
   exactHighlightSpans: Array<{ left: number; top: number; width: number; height: number }>;
   onDocumentLoadSuccess: (pdf: PDFDocumentProxy) => void;
   onPdfSelection: () => void;
@@ -61,6 +64,8 @@ export function PdfPane({
   onResetZoom,
   dimPdfInDark = true,
   pageNumber,
+  numPages,
+  onChangePage,
   exactHighlightSpans,
   onDocumentLoadSuccess,
   onPdfSelection,
@@ -83,6 +88,29 @@ export function PdfPane({
     time: 0,
     x: 0,
     y: 0,
+  });
+
+  const shouldIgnorePdfSwipe = React.useCallback(
+    (deltaX: number, _target: Element | null, container: HTMLElement | null) => {
+      if (pinchStateRef.current.active) return true;
+      if (!container) return false;
+      // 放大状态下仅在横向滚到边缘时允许继续滑动翻页，避免干扰平移查看
+      if (container.scrollWidth > container.clientWidth + 4) {
+        const atLeft = container.scrollLeft <= 2;
+        const atRight = container.scrollLeft + container.clientWidth >= container.scrollWidth - 2;
+        if (deltaX > 0 && !atLeft) return true;
+        if (deltaX < 0 && !atRight) return true;
+      }
+      return false;
+    },
+    []
+  );
+
+  const { swipe, swipeHandlers } = useSwipePageTurn({
+    pageNumber,
+    numPages,
+    onChangePage,
+    shouldIgnoreSwipe: shouldIgnorePdfSwipe,
   });
 
   const origWidth = pdfOriginalView[2] || 600;
@@ -125,6 +153,7 @@ export function PdfPane({
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2 && onSetZoomScale) {
       lastTapRef.current = { time: 0, x: 0, y: 0 };
+      swipeHandlers.onTouchCancel();
       const dist = getTouchDistance(e.touches[0], e.touches[1]);
       if (dist > 10) {
         pinchStateRef.current = {
@@ -137,52 +166,68 @@ export function PdfPane({
       return;
     }
 
-    if (e.touches.length === 1 && onSetZoomScale) {
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('[data-clip-interactive="true"], [data-interactive-protected="true"], button')) {
-        return;
+    if (e.touches.length === 1) {
+      if (onSetZoomScale) {
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target?.closest('[data-clip-interactive="true"], [data-interactive-protected="true"], button')) {
+          const touch = e.touches[0];
+          const now = Date.now();
+          const dt = now - lastTapRef.current.time;
+          const moved = Math.hypot(
+            touch.clientX - lastTapRef.current.x,
+            touch.clientY - lastTapRef.current.y
+          );
+          if (dt > 40 && dt < 280 && moved < 26) {
+            const nextScale = zoomScale > 1.2 ? 1.0 : 1.65;
+            onSetZoomScale(nextScale);
+            lastTapRef.current = { time: 0, x: 0, y: 0 };
+            swipeHandlers.onTouchCancel();
+            return;
+          }
+          lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+        }
       }
-      const touch = e.touches[0];
-      const now = Date.now();
-      const dt = now - lastTapRef.current.time;
-      const moved = Math.hypot(
-        touch.clientX - lastTapRef.current.x,
-        touch.clientY - lastTapRef.current.y
-      );
-      if (dt > 40 && dt < 280 && moved < 26) {
-        const nextScale = zoomScale > 1.2 ? 1.0 : 1.65;
-        onSetZoomScale(nextScale);
-        lastTapRef.current = { time: 0, x: 0, y: 0 };
-      } else {
-        lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
-      }
+      swipeHandlers.onTouchStart(e);
     }
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!pinchStateRef.current.active || e.touches.length !== 2) return;
-    const dist = getTouchDistance(e.touches[0], e.touches[1]);
-    if (dist <= 10 || pinchStateRef.current.startDist <= 0) return;
+    if (pinchStateRef.current.active && e.touches.length === 2) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      if (dist <= 10 || pinchStateRef.current.startDist <= 0) return;
 
-    const rawRatio = dist / pinchStateRef.current.startDist;
-    const targetTotal = Math.min(3.0, Math.max(0.5, pinchStateRef.current.startScale * rawRatio));
-    const clampedRatio = targetTotal / pinchStateRef.current.startScale;
-    pinchStateRef.current.ratio = clampedRatio;
-    setPinchPreviewScale(clampedRatio);
+      const rawRatio = dist / pinchStateRef.current.startDist;
+      const targetTotal = Math.min(3.0, Math.max(0.5, pinchStateRef.current.startScale * rawRatio));
+      const clampedRatio = targetTotal / pinchStateRef.current.startScale;
+      pinchStateRef.current.ratio = clampedRatio;
+      setPinchPreviewScale(clampedRatio);
+      return;
+    }
+    swipeHandlers.onTouchMove(e);
   };
 
   const handleTouchEnd = () => {
-    if (!pinchStateRef.current.active) return;
-    const finalScale = Math.min(
-      3.0,
-      Math.max(0.5, pinchStateRef.current.startScale * pinchStateRef.current.ratio)
-    );
+    if (pinchStateRef.current.active) {
+      const finalScale = Math.min(
+        3.0,
+        Math.max(0.5, pinchStateRef.current.startScale * pinchStateRef.current.ratio)
+      );
+      pinchStateRef.current.active = false;
+      pinchStateRef.current.ratio = 1;
+      setPinchPreviewScale(1);
+      if (onSetZoomScale && Math.abs(finalScale - zoomScale) >= 0.03) {
+        onSetZoomScale(finalScale);
+      }
+      return;
+    }
+    swipeHandlers.onTouchEnd();
+  };
+
+  const handleTouchCancel = () => {
     pinchStateRef.current.active = false;
     pinchStateRef.current.ratio = 1;
     setPinchPreviewScale(1);
-    if (onSetZoomScale && Math.abs(finalScale - zoomScale) >= 0.03) {
-      onSetZoomScale(finalScale);
-    }
+    swipeHandlers.onTouchCancel();
   };
 
   const handlePdfMouseMove = (e: React.MouseEvent) => {
@@ -245,9 +290,29 @@ export function PdfPane({
   }, [clips, pdfTextItems, pageNumber, pdfOriginalView, scale]);
 
   const zoomPercent = Math.round(zoomScale * pinchPreviewScale * 100);
-
   const isHidden = layoutMode === 'translation';
   const isFullSource = layoutMode === 'source';
+
+  const stageStyle: React.CSSProperties | undefined =
+    pinchPreviewScale !== 1
+      ? {
+          transform: `scale(${pinchPreviewScale})`,
+          transformOrigin: 'top center',
+          willChange: 'transform',
+        }
+      : swipe.offsetX !== 0 || swipe.animating
+        ? {
+            transform: `translate3d(${swipe.offsetX}px, 0, 0)`,
+            transition: swipe.animating ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+            willChange: 'transform',
+          }
+        : undefined;
+
+  const targetPage = swipe.direction === 1 ? pageNumber + 1 : pageNumber - 1;
+  const canSwipeTurn =
+    swipe.direction !== 0 &&
+    ((swipe.direction === -1 && pageNumber > 1) ||
+      (swipe.direction === 1 && (numPages <= 0 || pageNumber < numPages)));
 
   return (
     <div
@@ -267,7 +332,7 @@ export function PdfPane({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
         onMouseMove={handlePdfMouseMove}
         onMouseLeave={() => {
           if (exactHighlightSpans.length === 0) {
@@ -275,18 +340,7 @@ export function PdfPane({
           }
         }}
       >
-        <div
-          className={styles.pdfCanvasStage}
-          style={
-            pinchPreviewScale !== 1
-              ? {
-                  transform: `scale(${pinchPreviewScale})`,
-                  transformOrigin: 'top center',
-                  willChange: 'transform',
-                }
-              : undefined
-          }
-        >
+        <div className={styles.pdfCanvasStage} style={stageStyle}>
           {file && (
             <Document
               file={file}
@@ -364,6 +418,28 @@ export function PdfPane({
           )}
         </div>
       </div>
+
+      {/* 左滑/右滑翻页边缘指示胶囊 */}
+      {canSwipeTurn && (
+        <div
+          className={`${styles.swipeEdgePill} ${
+            swipe.direction === -1 ? styles.swipeEdgePillLeft : styles.swipeEdgePillRight
+          } ${swipe.ready ? styles.swipeEdgePillReady : ''}`}
+          aria-hidden="true"
+        >
+          {swipe.direction === -1 ? (
+            <>
+              <ChevronLeft size={14} />
+              <span>P.{targetPage}</span>
+            </>
+          ) : (
+            <>
+              <span>P.{targetPage}</span>
+              <ChevronRight size={14} />
+            </>
+          )}
+        </div>
+      )}
 
       {/* 悬浮缩放胶囊（默认原文与双栏均始终可见，移动端放大触控热区） */}
       <div className={styles.pdfZoomBar} data-interactive-protected="true" aria-label="原文缩放控制">

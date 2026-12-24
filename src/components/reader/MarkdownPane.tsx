@@ -8,8 +8,18 @@ import rehypeKatex from 'rehype-katex';
 import styles from '@/app/page.module.css';
 import { ClipItem, ReaderLayoutMode } from '@/lib/db';
 import { ReaderFontFamily } from '@/context/AppContext';
-import { ScanText, Sparkles, RefreshCw, Settings, AlertCircle } from 'lucide-react';
+import {
+  ScanText,
+  Sparkles,
+  RefreshCw,
+  Settings,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  FastForward,
+} from 'lucide-react';
 import { isValidClippedText } from '@/hooks/useTextSelection';
+import { useSwipePageTurn } from '@/hooks/useSwipePageTurn';
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex];
@@ -275,10 +285,15 @@ export interface MarkdownPaneProps {
   error: string;
   ocrText?: string;
   pageNumber: number;
+  numPages: number;
+  onChangePage: (offset: number) => void;
   fontSize: number;
   readerFont: ReaderFontFamily;
   fullWidthReading: boolean;
   autoTranslate: boolean;
+  preloadCount: number;
+  isPreTranslating: boolean;
+  onPreTranslateBatch: (count?: number) => void;
   clips: ClipItem[];
   onTranslateCurrentPage: () => void;
   onEnableAutoTranslateAndRun: () => void;
@@ -302,10 +317,15 @@ export function MarkdownPane({
   error,
   ocrText,
   pageNumber,
+  numPages,
+  onChangePage,
   fontSize,
   readerFont,
   fullWidthReading,
   autoTranslate,
+  preloadCount,
+  isPreTranslating,
+  onPreTranslateBatch,
   clips,
   onTranslateCurrentPage,
   onEnableAutoTranslateAndRun,
@@ -316,6 +336,12 @@ export function MarkdownPane({
   onMarkdownSelection,
   onClippedSpanClick,
 }: MarkdownPaneProps) {
+  const { swipe, swipeHandlers } = useSwipePageTurn({
+    pageNumber,
+    numPages,
+    onChangePage,
+  });
+
   const currentPageClips = useMemo(
     () => clips.filter(c => c.pageNumber === pageNumber && isValidClippedText(c.text)),
     [clips, pageNumber]
@@ -333,6 +359,23 @@ export function MarkdownPane({
     .filter(Boolean)
     .join(' ');
 
+  const swipeStageStyle: React.CSSProperties | undefined =
+    swipe.offsetX !== 0 || swipe.animating
+      ? {
+          transform: `translate3d(${swipe.offsetX}px, 0, 0)`,
+          transition: swipe.animating ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+          willChange: 'transform',
+        }
+      : undefined;
+
+  const targetPage = swipe.direction === 1 ? pageNumber + 1 : pageNumber - 1;
+  const canSwipeTurn =
+    swipe.direction !== 0 &&
+    ((swipe.direction === -1 && pageNumber > 1) ||
+      (swipe.direction === 1 && (numPages <= 0 || pageNumber < numPages)));
+
+  const quickBatchSize = preloadCount > 0 ? preloadCount : 2;
+
   return (
     <div
       className={`${styles.rightPane} ${isHidden ? styles.hiddenPane : ''} ${
@@ -347,112 +390,146 @@ export function MarkdownPane({
         data-reader-selectable="true"
         onMouseUp={onMarkdownSelection}
         onKeyUp={onMarkdownSelection}
+        {...swipeHandlers}
         style={{ '--reader-font-size': `${fontSize}px` } as React.CSSProperties}
       >
-        {isTranslating && !displayedText ? (
-          <div className={styles.loadingOverlay}>
-            <div className={styles.spinner} />
-            <p>{fullTextThinking ? '正在深度思考与推敲译文...' : '正在生成译文...'}</p>
-          </div>
-        ) : isOcrLoading ? (
-          <div className={styles.loadingOverlay}>
-            <div className={styles.spinner} />
-            <p>正在识别页面文字、表格与公式...</p>
-          </div>
-        ) : error ? (
-          <div className={styles.errorCard}>
-            <div className={styles.errorCardHeader}>
-              <AlertCircle size={16} />
-              <span>第 {pageNumber} 页处理未完成</span>
+        <div style={swipeStageStyle}>
+          {isTranslating && !displayedText ? (
+            <div className={styles.loadingOverlay}>
+              <div className={styles.spinner} />
+              <p>{fullTextThinking ? '正在深度思考与推敲译文...' : '正在生成译文...'}</p>
             </div>
-            <p className={styles.errorCardMsg}>{error}</p>
-            <div className={styles.stateCardActions}>
-              <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
-                <RefreshCw size={13} />
-                <span>重试</span>
-              </button>
-              <button type="button" className={styles.btnSecondary} onClick={onOpenSettings}>
-                <Settings size={13} />
-                <span>模型设置</span>
-              </button>
+          ) : isOcrLoading ? (
+            <div className={styles.loadingOverlay}>
+              <div className={styles.spinner} />
+              <p>正在识别页面文字、表格与公式...</p>
             </div>
-          </div>
-        ) : viewMode === 'ocr_source' && ocrText ? (
-          <article className={articleClasses} style={{ fontSize: `${fontSize}px` }}>
-            <div className={styles.ocrBannerBar}>
-              <div className={styles.ocrBannerTitle}>
-                <ScanText size={15} />
-                <span>第 {pageNumber} 页识别原文</span>
+          ) : error ? (
+            <div className={styles.errorCard}>
+              <div className={styles.errorCardHeader}>
+                <AlertCircle size={16} />
+                <span>第 {pageNumber} 页处理未完成</span>
               </div>
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={() => onExecuteTranslateText(ocrText, pageNumber)}
-              >
-                <Sparkles size={13} />
-                <span>翻译本页</span>
-              </button>
+              <p className={styles.errorCardMsg}>{error}</p>
+              <div className={styles.stateCardActions}>
+                <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
+                  <RefreshCw size={13} />
+                  <span>重试</span>
+                </button>
+                <button type="button" className={styles.btnSecondary} onClick={onOpenSettings}>
+                  <Settings size={13} />
+                  <span>模型设置</span>
+                </button>
+              </div>
             </div>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-              {ocrText}
-            </ReactMarkdown>
-          </article>
-        ) : isNoTextPage && !displayedText ? (
-          <div className={styles.stateCard}>
-            <div className={styles.stateCardIcon}>
-              <ScanText size={20} />
+          ) : viewMode === 'ocr_source' && ocrText ? (
+            <article className={articleClasses} style={{ fontSize: `${fontSize}px` }}>
+              <div className={styles.ocrBannerBar}>
+                <div className={styles.ocrBannerTitle}>
+                  <ScanText size={15} />
+                  <span>第 {pageNumber} 页识别原文</span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  onClick={() => onExecuteTranslateText(ocrText, pageNumber)}
+                >
+                  <Sparkles size={13} />
+                  <span>翻译本页</span>
+                </button>
+              </div>
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+                {ocrText}
+              </ReactMarkdown>
+            </article>
+          ) : isNoTextPage && !displayedText ? (
+            <div className={styles.stateCard}>
+              <div className={styles.stateCardIcon}>
+                <ScanText size={20} />
+              </div>
+              <h3 className={styles.stateCardTitle}>本页为扫描图或插图页</h3>
+              <div className={styles.stateCardActions}>
+                <button type="button" className={styles.btn} onClick={onRunOcrAndTranslate}>
+                  <ScanText size={14} />
+                  <span>识别并翻译</span>
+                </button>
+                <button type="button" className={styles.btnSecondary} onClick={onRunOcrOnly}>
+                  <span>仅提取文字</span>
+                </button>
+              </div>
             </div>
-            <h3 className={styles.stateCardTitle}>本页为扫描图或插图页</h3>
-            <div className={styles.stateCardActions}>
-              <button type="button" className={styles.btn} onClick={onRunOcrAndTranslate}>
-                <ScanText size={14} />
-                <span>识别并翻译</span>
-              </button>
-              <button type="button" className={styles.btnSecondary} onClick={onRunOcrOnly}>
-                <span>仅提取文字</span>
-              </button>
-            </div>
-          </div>
-        ) : !displayedText ? (
-          <div className={styles.stateCard}>
-            <div className={styles.stateCardIcon}>
-              <Sparkles size={20} />
-            </div>
-            <h3 className={styles.stateCardTitle}>第 {pageNumber} 页待翻译</h3>
-            <div className={styles.stateCardActions}>
-              <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
-                <Sparkles size={14} />
-                <span>翻译本页</span>
-              </button>
-              {!autoTranslate && (
+          ) : !displayedText ? (
+            <div className={styles.stateCard}>
+              <div className={styles.stateCardIcon}>
+                <Sparkles size={20} />
+              </div>
+              <h3 className={styles.stateCardTitle}>第 {pageNumber} 页待翻译</h3>
+              <div className={styles.stateCardActions}>
+                <button type="button" className={styles.btn} onClick={onTranslateCurrentPage}>
+                  <Sparkles size={14} />
+                  <span>翻译本页</span>
+                </button>
                 <button
                   type="button"
                   className={styles.btnSecondary}
-                  onClick={onEnableAutoTranslateAndRun}
+                  disabled={isPreTranslating}
+                  onClick={() => onPreTranslateBatch(quickBatchSize)}
                 >
-                  <span>开启自动连译</span>
+                  <FastForward size={13} />
+                  <span>{isPreTranslating ? '预译中...' : `连译 ${quickBatchSize} 页`}</span>
                 </button>
-              )}
+                {!autoTranslate && (
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={onEnableAutoTranslateAndRun}
+                  >
+                    <span>开启自动连译</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className={styles.stateCardSubtleLink}
+                onClick={onRunOcrAndTranslate}
+              >
+                扫描版或乱码页？点此识别并翻译
+              </button>
             </div>
-            <button
-              type="button"
-              className={styles.stateCardSubtleLink}
-              onClick={onRunOcrAndTranslate}
-            >
-              扫描版或乱码页？点此识别并翻译
-            </button>
-          </div>
-        ) : (
-          <article className={articleClasses} style={{ fontSize: `${fontSize}px` }}>
-            <BlockContentRenderer
-              text={displayedText}
-              currentPageClips={currentPageClips}
-              onClippedSpanClick={onClippedSpanClick}
-            />
-            {isTranslating && <span className={styles.cursorPulse}> ▍</span>}
-          </article>
-        )}
+          ) : (
+            <article className={articleClasses} style={{ fontSize: `${fontSize}px` }}>
+              <BlockContentRenderer
+                text={displayedText}
+                currentPageClips={currentPageClips}
+                onClippedSpanClick={onClippedSpanClick}
+              />
+              {isTranslating && <span className={styles.cursorPulse}> ▍</span>}
+            </article>
+          )}
+        </div>
       </div>
+
+      {/* 左滑/右滑翻页边缘指示胶囊 */}
+      {canSwipeTurn && (
+        <div
+          className={`${styles.swipeEdgePill} ${
+            swipe.direction === -1 ? styles.swipeEdgePillLeft : styles.swipeEdgePillRight
+          } ${swipe.ready ? styles.swipeEdgePillReady : ''}`}
+          aria-hidden="true"
+        >
+          {swipe.direction === -1 ? (
+            <>
+              <ChevronLeft size={14} />
+              <span>P.{targetPage}</span>
+            </>
+          ) : (
+            <>
+              <span>P.{targetPage}</span>
+              <ChevronRight size={14} />
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
