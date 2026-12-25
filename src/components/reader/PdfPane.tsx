@@ -5,7 +5,7 @@ import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import styles from '@/app/page.module.css';
-import { Minus, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import { useSwipePageTurn } from '@/hooks/useSwipePageTurn';
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -78,6 +78,7 @@ export function PdfPane({
   pdfTextItems = [],
 }: PdfPaneProps) {
   const [pinchPreviewScale, setPinchPreviewScale] = React.useState<number>(1);
+  const pdfViewportRef = React.useRef<HTMLDivElement>(null);
   const pinchStateRef = React.useRef<{
     active: boolean;
     startDist: number;
@@ -91,25 +92,32 @@ export function PdfPane({
   });
 
   const shouldIgnorePdfSwipe = React.useCallback(
-    (deltaX: number, _target: Element | null, container: HTMLElement | null) => {
+    (deltaX: number) => {
       if (pinchStateRef.current.active) return true;
-      if (!container) return false;
+      const scroller = pdfWrapperRef.current;
+      if (!scroller) return false;
       // 放大状态下仅在横向滚到边缘时允许继续滑动翻页，避免干扰平移查看
-      if (container.scrollWidth > container.clientWidth + 4) {
-        const atLeft = container.scrollLeft <= 2;
-        const atRight = container.scrollLeft + container.clientWidth >= container.scrollWidth - 2;
+      if (scroller.scrollWidth > scroller.clientWidth + 4) {
+        const atLeft = scroller.scrollLeft <= 2;
+        const atRight = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2;
         if (deltaX > 0 && !atLeft) return true;
         if (deltaX < 0 && !atRight) return true;
       }
       return false;
     },
-    []
+    [pdfWrapperRef]
   );
 
-  const { swipe, swipeHandlers } = useSwipePageTurn({
+  const resetActiveScroll = React.useCallback(() => {
+    const scroller = pdfWrapperRef.current;
+    if (scroller) scroller.scrollTop = 0;
+  }, [pdfWrapperRef]);
+
+  const { swipe, isHorizontalSwipeLocked, swipeHandlers } = useSwipePageTurn({
     pageNumber,
     numPages,
     onChangePage,
+    onAfterTurn: resetActiveScroll,
     shouldIgnoreSwipe: shouldIgnorePdfSwipe,
   });
 
@@ -117,13 +125,13 @@ export function PdfPane({
   const currentRenderW = pdfRenderWidth * zoomScale;
   const scale = origWidth > 0 ? currentRenderW / origWidth : 1;
 
-  // 桌面端 Ctrl/Meta + 滚轮缩放 + 移动端非 passive 双指捏合拦截（避免浏览器整页缩放冲突）
+  // 桌面端 Ctrl/Meta + 滚轮缩放 + 移动端非 passive 双指捏合与横向翻页拦截
   React.useEffect(() => {
-    const wrapper = pdfWrapperRef.current;
-    if (!wrapper || !onSetZoomScale) return;
+    const viewport = pdfViewportRef.current;
+    if (!viewport) return;
 
     const handleWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!onSetZoomScale || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       const delta = -e.deltaY * 0.004;
       const next = Math.min(3.0, Math.max(0.5, zoomScale * (1 + delta)));
@@ -131,18 +139,18 @@ export function PdfPane({
     };
 
     const handleNativeTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && pinchStateRef.current.active) {
+      if ((e.touches.length === 2 && pinchStateRef.current.active) || isHorizontalSwipeLocked()) {
         e.preventDefault();
       }
     };
 
-    wrapper.addEventListener('wheel', handleWheel, { passive: false });
-    wrapper.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    viewport.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
     return () => {
-      wrapper.removeEventListener('wheel', handleWheel);
-      wrapper.removeEventListener('touchmove', handleNativeTouchMove);
+      viewport.removeEventListener('wheel', handleWheel);
+      viewport.removeEventListener('touchmove', handleNativeTouchMove);
     };
-  }, [pdfWrapperRef, onSetZoomScale, zoomScale]);
+  }, [onSetZoomScale, zoomScale, isHorizontalSwipeLocked]);
 
   const getTouchDistance = (t1: React.Touch, t2: React.Touch) => {
     const dx = t1.clientX - t2.clientX;
@@ -293,26 +301,32 @@ export function PdfPane({
   const isHidden = layoutMode === 'translation';
   const isFullSource = layoutMode === 'source';
 
-  const stageStyle: React.CSSProperties | undefined =
+  const trackStyle: React.CSSProperties = {
+    transform: `translate3d(${swipe.offsetX}px, 0, 0)`,
+    transition:
+      swipe.transitionMs > 0
+        ? `transform ${swipe.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
+        : 'none',
+    willChange: swipe.active || swipe.transitionMs > 0 ? 'transform' : 'auto',
+  };
+
+  const pinchStageStyle: React.CSSProperties | undefined =
     pinchPreviewScale !== 1
       ? {
           transform: `scale(${pinchPreviewScale})`,
           transformOrigin: 'top center',
           willChange: 'transform',
         }
-      : swipe.offsetX !== 0 || swipe.animating
-        ? {
-            transform: `translate3d(${swipe.offsetX}px, 0, 0)`,
-            transition: swipe.animating ? 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
-            willChange: 'transform',
-          }
-        : undefined;
+      : undefined;
 
-  const targetPage = swipe.direction === 1 ? pageNumber + 1 : pageNumber - 1;
-  const canSwipeTurn =
-    swipe.direction !== 0 &&
-    ((swipe.direction === -1 && pageNumber > 1) ||
-      (swipe.direction === 1 && (numPages <= 0 || pageNumber < numPages)));
+  // 预渲染相邻页：使用 page number 作为 React key，翻页瞬间直接复用已绘制好的 canvas，零闪烁
+  const slotPages = React.useMemo(() => {
+    const pages: number[] = [];
+    if (pageNumber > 1) pages.push(pageNumber - 1);
+    pages.push(pageNumber);
+    if (numPages <= 0 || pageNumber < numPages) pages.push(pageNumber + 1);
+    return pages;
+  }, [pageNumber, numPages]);
 
   return (
     <div
@@ -325,121 +339,137 @@ export function PdfPane({
       }}
     >
       <div
-        className={styles.pdfWrapper}
-        ref={pdfWrapperRef}
-        data-reader-selectable="true"
-        onMouseUp={onPdfSelection}
+        ref={pdfViewportRef}
+        className={styles.pdfSlideViewport}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
-        onMouseMove={handlePdfMouseMove}
-        onMouseLeave={() => {
-          if (exactHighlightSpans.length === 0) {
-            onHoverBlock?.(null);
-          }
-        }}
       >
-        <div className={styles.pdfCanvasStage} style={stageStyle}>
+        <div className={styles.pdfSlideTrack} style={trackStyle}>
           {file && (
             <Document
               file={file}
               onLoadSuccess={onDocumentLoadSuccess}
+              className={styles.pdfDocHost}
               loading={
                 <div className={styles.loadingOverlay}>
                   <div className={styles.spinner} />
                 </div>
               }
             >
-              <div style={{ position: 'relative' }}>
-                <Page
-                  pageNumber={pageNumber}
-                  width={pdfRenderWidth * zoomScale}
-                  renderTextLayer={true}
-                  renderAnnotationLayer={false}
-                  loading={null}
-                  noData={null}
-                />
-                {/* 段落级几何包围框与 Hover 聚焦 */}
-                {sourceBlocks.map(block => {
-                  const left = block.box.x * scale;
-                  const top = block.box.y * scale;
-                  const width = block.box.width * scale;
-                  const height = block.box.height * scale;
-                  const isHovered = hoveredBlockId === block.id;
+              {slotPages.map(p => {
+                const isActive = p === pageNumber;
+                const slotClass = isActive
+                  ? styles.pdfSlideSlotActive
+                  : p < pageNumber
+                    ? styles.pdfSlideSlotPrev
+                    : styles.pdfSlideSlotNext;
 
-                  return (
+                return (
+                  <div
+                    key={`pdf-slot-${p}`}
+                    className={`${styles.pdfSlideSlot} ${slotClass}`}
+                    aria-hidden={!isActive}
+                  >
                     <div
-                      key={block.id}
-                      className={`${styles.pdfBlockOverlay} ${isHovered ? styles.pdfBlockHovered : ''}`}
-                      style={{
-                        left: `${left}px`,
-                        top: `${top}px`,
-                        width: `${width}px`,
-                        height: `${height}px`,
-                      }}
-                    />
-                  );
-                })}
-                {/* 书摘跳转精准定位高亮 */}
-                {exactHighlightSpans.map((rect, idx) => (
-                  <span
-                    key={idx}
-                    className={styles.pdfExactHighlightSpan}
-                    style={{
-                      left: `${rect.left}px`,
-                      top: `${rect.top}px`,
-                      width: `${rect.width}px`,
-                      height: `${rect.height}px`,
-                    }}
-                  />
-                ))}
-                {/* 原文已书摘虚线下划线标记 */}
-                {clippedSpans.map(({ clip, rect, key }) => (
-                  <span
-                    key={key}
-                    data-clip-interactive="true"
-                    className={styles.pdfClippedDashedSpan}
-                    style={{
-                      left: `${rect.left}px`,
-                      top: `${rect.top}px`,
-                      width: `${rect.width}px`,
-                      height: `${rect.height}px`,
-                    }}
-                    onClick={e => {
-                      e.stopPropagation();
-                      onClippedSpanClick?.(e, clip);
-                    }}
-                    title={`已存书摘: ${clip.text}`}
-                  />
-                ))}
-              </div>
+                      className={isActive ? styles.pdfWrapper : styles.pdfNeighborWrapper}
+                      ref={isActive ? pdfWrapperRef : undefined}
+                      data-reader-selectable={isActive ? 'true' : undefined}
+                      onMouseUp={isActive ? onPdfSelection : undefined}
+                      onMouseMove={isActive ? handlePdfMouseMove : undefined}
+                      onMouseLeave={
+                        isActive
+                          ? () => {
+                              if (exactHighlightSpans.length === 0) {
+                                onHoverBlock?.(null);
+                              }
+                            }
+                          : undefined
+                      }
+                    >
+                      <div
+                        className={styles.pdfCanvasStage}
+                        style={isActive ? pinchStageStyle : undefined}
+                      >
+                        <div style={{ position: 'relative' }}>
+                          <Page
+                            pageNumber={p}
+                            width={isActive ? pdfRenderWidth * zoomScale : pdfRenderWidth}
+                            renderTextLayer={isActive}
+                            renderAnnotationLayer={false}
+                            loading={null}
+                            noData={null}
+                          />
+                          {isActive && (
+                            <>
+                              {/* 段落级几何包围框与 Hover 聚焦 */}
+                              {sourceBlocks.map(block => {
+                                const left = block.box.x * scale;
+                                const top = block.box.y * scale;
+                                const width = block.box.width * scale;
+                                const height = block.box.height * scale;
+                                const isHovered = hoveredBlockId === block.id;
+
+                                return (
+                                  <div
+                                    key={block.id}
+                                    className={`${styles.pdfBlockOverlay} ${
+                                      isHovered ? styles.pdfBlockHovered : ''
+                                    }`}
+                                    style={{
+                                      left: `${left}px`,
+                                      top: `${top}px`,
+                                      width: `${width}px`,
+                                      height: `${height}px`,
+                                    }}
+                                  />
+                                );
+                              })}
+                              {/* 书摘跳转精准定位高亮 */}
+                              {exactHighlightSpans.map((rect, idx) => (
+                                <span
+                                  key={idx}
+                                  className={styles.pdfExactHighlightSpan}
+                                  style={{
+                                    left: `${rect.left}px`,
+                                    top: `${rect.top}px`,
+                                    width: `${rect.width}px`,
+                                    height: `${rect.height}px`,
+                                  }}
+                                />
+                              ))}
+                              {/* 原文已书摘虚线下划线标记 */}
+                              {clippedSpans.map(({ clip, rect, key }) => (
+                                <span
+                                  key={key}
+                                  data-clip-interactive="true"
+                                  className={styles.pdfClippedDashedSpan}
+                                  style={{
+                                    left: `${rect.left}px`,
+                                    top: `${rect.top}px`,
+                                    width: `${rect.width}px`,
+                                    height: `${rect.height}px`,
+                                  }}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    onClippedSpanClick?.(e, clip);
+                                  }}
+                                  title={`已存书摘: ${clip.text}`}
+                                />
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </Document>
           )}
         </div>
       </div>
-
-      {/* 左滑/右滑翻页边缘指示胶囊 */}
-      {canSwipeTurn && (
-        <div
-          className={`${styles.swipeEdgePill} ${
-            swipe.direction === -1 ? styles.swipeEdgePillLeft : styles.swipeEdgePillRight
-          } ${swipe.ready ? styles.swipeEdgePillReady : ''}`}
-          aria-hidden="true"
-        >
-          {swipe.direction === -1 ? (
-            <>
-              <ChevronLeft size={14} />
-              <span>P.{targetPage}</span>
-            </>
-          ) : (
-            <>
-              <span>P.{targetPage}</span>
-              <ChevronRight size={14} />
-            </>
-          )}
-        </div>
-      )}
 
       {/* 悬浮缩放胶囊（默认原文与双栏均始终可见，移动端放大触控热区） */}
       <div className={styles.pdfZoomBar} data-interactive-protected="true" aria-label="原文缩放控制">
