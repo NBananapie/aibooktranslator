@@ -687,6 +687,7 @@ export default function PdfTranslator({ fileId }: { fileId: string }) {
             fullTextThinking={isThinking}
             error={error}
             ocrText={ocrCache[pageNumber]}
+            translationCache={translationCache}
             pageNumber={pageNumber}
             numPages={numPages}
             onChangePage={changePage}
